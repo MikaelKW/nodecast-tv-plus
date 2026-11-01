@@ -277,6 +277,7 @@ app.use('/api', (req, res, next) => {
 });
 app.use('/api', auth.requireSameOrigin);
 app.use('/api/auth', require('./routes/auth'));
+app.use('/api/auth-log', require('./routes/authLog'));
 app.use('/api/sources', require('./routes/sources'));
 app.use('/api/proxy', require('./routes/proxy'));
 app.use('/api/channels', require('./routes/channels'));
@@ -316,6 +317,9 @@ server = app.listen(PORT, async () => {
     await startupReadiness.initialize(syncService, {
         disableBackgroundJobs: process.env.NODECAST_DISABLE_BACKGROUND_JOBS === 'true'
     });
+
+    // Apply the sign-in log retention at startup and hourly afterwards.
+    require('./services/authAudit').startMaintenance();
 
     // Test environments run explicit syncs and should not start persistent background work.
     if (process.env.NODECAST_DISABLE_BACKGROUND_JOBS === 'true') {
