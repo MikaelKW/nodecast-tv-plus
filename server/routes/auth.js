@@ -5,7 +5,6 @@ const db = require('../db');
 const auth = require('../auth');
 const authenticationConfig = require('../config/authentication');
 const { requestBasePath, withBasePath } = require('../config/basePath');
-const totpService = require('../services/totpService');
 const twoFactorAuth = require('../services/twoFactorAuth');
 const authAudit = require('../services/authAudit');
 const { normalizePreferences } = require('../../public/js/components/SubtitlePreferences');
@@ -179,11 +178,8 @@ router.get('/oidc/callback',
     authenticateOidcCallback,
     async (req, res) => {
         try {
-            if (twoFactorAuth.hasEnabledTotp(req.user)) {
-                if (!totpService.isAvailable()) {
-                    authAudit.recordRequest(req, {
-                        event: 'sign_in', outcome: 'failure', method: 'sso', reason: 'mfa_unavailable', user: req.user
-                    });
+            if (twoFactorAuth.hasSecondFactor(req.user)) {
+                if (twoFactorAuth.availableMethods(req.user).length === 0) {
                     return res.status(503).send('Two-factor authentication is temporarily unavailable.');
                 }
                 auth.clearAuthCookie(req, res);
@@ -331,16 +327,15 @@ router.post('/login', (req, res, next) => {
             passwordIdentityLimiter.reset(identityKey);
             passwordIpLimiter.reset(ipKey);
 
-            if (twoFactorAuth.hasEnabledTotp(user)) {
-                if (!totpService.isAvailable()) {
-                    audit({ outcome: 'failure', reason: 'mfa_unavailable', user });
+            // Any enrolled second factor, TOTP or passkey, makes password
+            // sign-in a two-step process.
+            if (twoFactorAuth.hasSecondFactor(user)) {
+                if (twoFactorAuth.availableMethods(user).length === 0) {
                     return res.status(503).json({ error: 'Two-factor authentication is temporarily unavailable.' });
                 }
                 auth.clearAuthCookie(req, res);
-                const flowId = authAudit.createFlowId();
-                await twoFactorAuth.beginChallenge(req, user, { firstFactor: 'password', flowId });
-                audit({ outcome: 'mfa_required', user, flowId });
-                return res.json({ requiresTwoFactor: true });
+                await twoFactorAuth.beginChallenge(req, user);
+                return res.json({ requiresTwoFactor: true, methods: twoFactorAuth.availableMethods(user) });
             }
 
             // Generate JWT token
@@ -586,5 +581,6 @@ router.delete('/users/:id', auth.requireAuth, auth.requireAdmin, async (req, res
 });
 
 router.use('/2fa', require('./totp'));
+router.use('/passkeys', require('./passkeys'));
 
 module.exports = router;
