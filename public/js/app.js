@@ -53,8 +53,8 @@ class App {
                 navbarMenu.classList.toggle('active');
             });
 
-            // Close menu when a nav link is clicked
-            document.querySelectorAll('.nav-link').forEach(link => {
+            // Close menu when a nav link or the brand is clicked
+            document.querySelectorAll('.nav-link, .navbar-brand').forEach(link => {
                 link.addEventListener('click', () => {
                     mobileMenuToggle.classList.remove('active');
                     navbarMenu.classList.remove('active');
@@ -136,6 +136,14 @@ class App {
                 e.preventDefault();
                 this.navigateTo(link.dataset.page);
             });
+        });
+
+        // The brand opens Home like the Home tab. Modified clicks keep the
+        // browser default so the link can still open in a new tab or window.
+        document.getElementById('navbar-brand')?.addEventListener('click', (e) => {
+            if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+            e.preventDefault();
+            this.navigateTo('home');
         });
 
         // Now Playing indicator
