@@ -449,6 +449,30 @@ async function providerTimeZone(source) {
     return catchup.normalizeTimeZone(data?.server_info?.timezone);
 }
 
+// The provider's guide for one channel, with `has_archive` per programme.
+// It is only advisory: an error or an unexpected answer leaves the decision
+// to playback. Cached briefly so seeks within a programme reuse it.
+const ARCHIVE_TABLE_TTL_MS = 2 * 60 * 1000;
+const archiveTables = new Map();
+async function providerArchiveTable(source, streamId) {
+    const key = `${source.id}:${streamId}`;
+    const cached = archiveTables.get(key);
+    if (cached && Date.now() - cached.time < ARCHIVE_TABLE_TTL_MS) return cached.table;
+    let table = null;
+    try {
+        table = await upstreamSingleFlight.run(`archive:${key}`, () => (
+            xtreamApi.createFromSource(source).getSimpleDateTable(streamId)
+        ));
+    } catch (err) {
+        logSafeError('Xtream archive guide lookup failed:', err);
+        return null;
+    }
+    archiveTables.delete(key);
+    archiveTables.set(key, { time: Date.now(), table });
+    while (archiveTables.size > 100) archiveTables.delete(archiveTables.keys().next().value);
+    return table;
+}
+
 // Catch-up: the provider's recording of a past programme on an
 // archive-enabled channel, starting at `start` and ending at `end`.
 router.get('/xtream/:sourceId/catchup/:streamId', limitUpstreamMetadata, async (req, res) => {
@@ -471,9 +495,13 @@ router.get('/xtream/:sourceId/catchup/:streamId', limitUpstreamMetadata, async (
         const url = catchup.buildTimeshiftUrl(
             resolved.source, channel.stream_id, request.providerStart, request.minutes, timeZone
         );
-        await catchup.confirmAvailable(url, (target, options) => fetchWithPolicy(
-            target, options, { allowPrivateHosts: [resolved.source.url] }
-        ));
+        // The provider's guide says whether it kept the programme. Opening
+        // the recording itself to find out would take a second stream
+        // connection while the current playback still holds one.
+        catchup.assertArchived(
+            await providerArchiveTable(resolved.source, channel.stream_id),
+            request.requestedStart
+        );
         res.json({
             url,
             providerStart: new Date(request.providerStart).toISOString(),

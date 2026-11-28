@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const catchup = require('../server/services/catchup');
+const { isApplicationReady } = require('./helpers/applicationReadiness');
 
 const projectRoot = path.join(__dirname, '..');
 const MINUTE = 60 * 1000;
@@ -93,20 +94,35 @@ function testTimeshiftUrl() {
     assert.equal(url, 'http://provider.example:8080/timeshift/user%20name/p%2Fss/90/2026-07-01:20-30/2001.ts');
 }
 
-async function testConfirmAvailable() {
-    const respond = status => async (url, options) => {
-        assert.equal(options.headers.Range, 'bytes=0-0', 'Only the first byte is requested.');
-        return new Response(status === 206 ? 'x' : null, { status });
+function testArchiveListingStatus() {
+    const now = Date.parse('2026-07-01T20:00:00Z');
+    const seconds = time => String(Math.floor(time / 1000));
+    const listing = (from, to, hasArchive) => ({
+        start_timestamp: seconds(from), stop_timestamp: seconds(to), has_archive: hasArchive
+    });
+    const table = {
+        epg_listings: [
+            listing(now - 3 * 60 * MINUTE, now - 2 * 60 * MINUTE, 1),
+            listing(now - 2 * 60 * MINUTE, now - 60 * MINUTE, '0'),
+            listing(now - 60 * MINUTE, now - 10 * MINUTE, '1'),
+            // Still on air: providers mark it only once it has ended.
+            listing(now - 10 * MINUTE, now + 50 * MINUTE, 0)
+        ]
     };
-    await catchup.confirmAvailable('http://provider/x.ts', respond(206));
-    await catchup.confirmAvailable('http://provider/x.ts', respond(200));
-    await assert.rejects(catchup.confirmAvailable('http://provider/x.ts', respond(403)),
+    const status = time => catchup.archiveListingStatus(table, time, now);
+    assert.equal(status(now - 150 * MINUTE), true);
+    assert.equal(status(now - 90 * MINUTE), false);
+    assert.equal(status(now - 30 * MINUTE), true);
+    assert.equal(status(now - 5 * MINUTE), null, 'A programme on air is not refused.');
+    assert.equal(status(now - 10 * 60 * MINUTE), null, 'Times the provider guide does not cover are not refused.');
+    assert.equal(catchup.archiveListingStatus(null, now - 90 * MINUTE, now), null);
+    assert.equal(catchup.archiveListingStatus({ epg_listings: 'x' }, now - 90 * MINUTE, now), null);
+    assert.equal(catchup.archiveListingStatus(table, NaN, now), null);
+
+    assert.doesNotThrow(() => catchup.assertArchived(table, now - 150 * MINUTE, now));
+    assert.doesNotThrow(() => catchup.assertArchived(null, now - 90 * MINUTE, now));
+    assert.throws(() => catchup.assertArchived(table, now - 90 * MINUTE, now),
         error => error.statusCode === 404 && /does not have/.test(error.message));
-    await assert.rejects(catchup.confirmAvailable('http://provider/x.ts', respond(503)),
-        error => error.statusCode === 502 && /unavailable/.test(error.message));
-    await assert.rejects(catchup.confirmAvailable('http://provider/x.ts', async () => {
-        throw new Error('connect ECONNREFUSED');
-    }), error => error.statusCode === 502 && /did not respond/.test(error.message));
 }
 
 function getFreePort() {
@@ -122,7 +138,7 @@ function getFreePort() {
 }
 
 // A minimal Xtream provider with one archive-enabled and one plain channel.
-function startProvider(timeshiftRequests) {
+function startProvider(timeshiftRequests, archiveTableRequests) {
     const server = http.createServer((req, res) => {
         const url = new URL(req.url, 'http://127.0.0.1');
         if (url.pathname === '/player_api.php') {
@@ -137,23 +153,43 @@ function startProvider(timeshiftRequests) {
                     server_info: { timezone: 'Europe/Amsterdam', timestamp_now: Math.floor(Date.now() / 1000) }
                 });
             }
+            if (action === 'get_simple_data_table') {
+                archiveTableRequests.push(url.searchParams.get('stream_id'));
+                const streamId = url.searchParams.get('stream_id');
+                if (streamId === '2004') {
+                    res.writeHead(500);
+                    return res.end();
+                }
+                // Hourly listings for the last day; the gap channel has
+                // none of its past programmes in the archive.
+                const hour = 60 * MINUTE;
+                const base = Math.floor(Date.now() / hour) * hour;
+                const listings = [];
+                for (let index = -24; index <= 1; index++) {
+                    const from = base + index * hour;
+                    listings.push({
+                        start_timestamp: String(from / 1000),
+                        stop_timestamp: String((from + hour) / 1000),
+                        has_archive: streamId === '2003' || from + hour > Date.now() ? 0 : 1
+                    });
+                }
+                return json({ epg_listings: listings });
+            }
             if (action === 'get_live_categories') return json([{ category_id: '1', category_name: 'News' }]);
             if (action === 'get_live_streams') {
                 return json([
                     { num: 1, name: 'Archive News', stream_id: 2001, category_id: '1', tv_archive: 1, tv_archive_duration: 3 },
                     { num: 2, name: 'Plain News', stream_id: 2002, category_id: '1', tv_archive: 0, tv_archive_duration: 0 },
-                    // Advertises an archive, but the provider refuses its recordings.
-                    { num: 3, name: 'Gap News', stream_id: 2003, category_id: '1', tv_archive: 1, tv_archive_duration: 3 }
+                    // Advertises an archive, but the provider guide has none of its programmes.
+                    { num: 3, name: 'Gap News', stream_id: 2003, category_id: '1', tv_archive: 1, tv_archive_duration: 3 },
+                    // The provider guide cannot be read for this channel.
+                    { num: 4, name: 'Quiet News', stream_id: 2004, category_id: '1', tv_archive: 1, tv_archive_duration: 3 }
                 ]);
             }
             return json([]);
         }
         if (url.pathname.startsWith('/timeshift/')) {
             timeshiftRequests.push(url.pathname);
-            if (url.pathname.endsWith('/2003.ts')) {
-                res.writeHead(404);
-                return res.end();
-            }
             res.writeHead(200, { 'Content-Type': 'video/mp2t' });
             return res.end(Buffer.alloc(188 * 4, 0x47));
         }
@@ -178,7 +214,8 @@ class CookieJar {
 async function testRoute() {
     const dataDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'nodecast-catchup-'));
     const timeshiftRequests = [];
-    const provider = await startProvider(timeshiftRequests);
+    const archiveTableRequests = [];
+    const provider = await startProvider(timeshiftRequests, archiveTableRequests);
     const providerUrl = `http://127.0.0.1:${provider.address().port}`;
     const port = await getFreePort();
     const baseUrl = `http://127.0.0.1:${port}`;
@@ -221,7 +258,7 @@ async function testRoute() {
         while (true) {
             if (child.exitCode !== null) throw new Error(`Server exited: ${output}`);
             try {
-                if ((await fetch(`${baseUrl}/api/version`)).ok) break;
+                if (await isApplicationReady(baseUrl)) break;
             } catch { /* starting */ }
             if (Date.now() > deadline) throw new Error('Server did not start');
             await new Promise(resolve => setTimeout(resolve, 200));
@@ -272,13 +309,28 @@ async function testRoute() {
         });
         assert.equal(proxied.status, 200);
         await proxied.arrayBuffer();
-        // One request confirms the recording exists, one is the playback.
-        assert.equal(timeshiftRequests.length, 2);
+        // Only playback opens the recording: the availability check reads the
+        // provider guide, so it never takes a second stream connection.
+        assert.equal(timeshiftRequests.length, 1);
+        assert.deepEqual(archiveTableRequests, ['2001']);
 
-        // A recording the provider refuses is reported before playback starts.
+        // A seek within the programme reuses the provider guide.
+        const seek = await request(route(2001, new Date(minute - 90 * MINUTE).toISOString(), end));
+        assert.equal(seek.status, 200, JSON.stringify(seek.payload));
+        assert.deepEqual(archiveTableRequests, ['2001']);
+
+        // A programme the provider guide marks as not archived is reported
+        // before playback starts, without opening the recording.
         const refused = await request(route(2003, start, end));
         assert.equal(refused.status, 404);
         assert.equal(refused.payload.error, 'The provider archive does not have this programme.');
+        // A programme still on air can be watched from its start even though
+        // the provider marks it only once it has ended.
+        const onAir = await request(route(2003, new Date(minute - 10 * MINUTE).toISOString(), new Date(minute + 50 * MINUTE).toISOString()));
+        assert.equal(onAir.status, 200, JSON.stringify(onAir.payload));
+        // Without a readable provider guide, playback decides.
+        assert.equal((await request(route(2004, start, end))).status, 200);
+        assert.equal(timeshiftRequests.length, 1, 'No request opens a recording.');
 
         assert.equal((await request(route(2002, start, end))).status, 404, 'Channels without an archive have no catch-up.');
         assert.equal((await request(route(9999, start, end))).status, 404);
@@ -306,7 +358,7 @@ async function run() {
     testProviderTime();
     testResolveRequest();
     testTimeshiftUrl();
-    await testConfirmAvailable();
+    testArchiveListingStatus();
     await testRoute();
     console.log('Catch-up tests passed.');
 }

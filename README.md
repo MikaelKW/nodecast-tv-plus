@@ -343,6 +343,7 @@ Xtream providers can keep recent programmes of some channels in a TV archive. Wh
 - **Watch live** switches to the same channel live.
 - How many days are available and which channels have an archive is set by the provider. NodeCast TV Plus reads it from the channel list on every sync.
 - Start times are sent in the provider's time zone, as reported by the provider. Without one, UTC is used.
+- Before playback starts, the provider's own programme list is checked for whether it kept the programme, so a refusal is shown in the programme details. This uses the provider API, not a stream connection, so it also works with accounts limited to one stream.
 - Catch-up programmes are not added to the watch history.
 
 Catch-up is available for Xtream sources only. M3U playlists with catch-up attributes are not supported yet. Pausing or rewinding live TV without a provider archive is a separate feature (#437).

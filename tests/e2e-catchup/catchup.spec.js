@@ -3,6 +3,7 @@ const { test, expect } = require('@playwright/test');
 
 const fixtureBaseUrl = `http://127.0.0.1:${process.env.NODECAST_TEST_FIXTURE_PORT || 3231}`;
 const providerTimeZone = 'Europe/Amsterdam';
+const adminPassword = crypto.randomBytes(24).toString('base64url');
 
 function providerTime(date) {
     const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
@@ -17,17 +18,25 @@ async function catchupRequests() {
     return (await fetch(`${fixtureBaseUrl}/catchup-requests`)).json();
 }
 
-test('a past programme plays from the provider archive and can be sought', async ({ page }) => {
-    const browserErrors = [];
-    page.on('pageerror', error => browserErrors.push(error.message));
+async function singleStreamConnections(username) {
+    const query = new URLSearchParams({ username });
+    return (await fetch(`${fixtureBaseUrl}/single-stream-connections?${query}`)).json();
+}
 
-    const password = crypto.randomBytes(24).toString('base64url');
+async function signIn(page) {
     const setup = await page.request.post('/api/auth/setup', {
-        data: { username: 'catchup-admin', password, passwordConfirmation: password }
+        data: { username: 'catchup-admin', password: adminPassword, passwordConfirmation: adminPassword }
     });
-    expect(setup.status()).toBe(201);
+    if (setup.status() !== 201) {
+        const login = await page.request.post('/api/auth/login', {
+            data: { username: 'catchup-admin', password: adminPassword }
+        });
+        expect(login.ok()).toBe(true);
+    }
     await page.goto('/');
+}
 
+async function addArchiveSource(page, username) {
     const source = await page.evaluate(async values => {
         const response = await fetch('/api/sources', {
             method: 'POST',
@@ -38,7 +47,7 @@ test('a past programme plays from the provider archive and can be sought', async
         return response.json();
     }, {
         url: `${fixtureBaseUrl}/xtream`,
-        username: `catchup-${crypto.randomBytes(8).toString('hex')}`,
+        username,
         password: crypto.randomBytes(16).toString('base64url')
     });
     await expect.poll(async () => page.evaluate(async id => {
@@ -47,12 +56,31 @@ test('a past programme plays from the provider archive and can be sought', async
         const statuses = await response.json();
         return statuses.find(status => status.source_id === id && status.type === 'all')?.status || 'pending';
     }, source.id), { timeout: 45_000 }).toBe('success');
+    return source;
+}
 
-    // Open the guide two hours back so the archived programme is in view.
-    await page.reload();
+async function removeSource(page, id) {
+    const status = await page.evaluate(async sourceId => (
+        await fetch(`/api/sources/${sourceId}`, { method: 'DELETE' })
+    ).status, id);
+    expect(status).toBeLessThan(300);
+}
+
+// The guide two hours back, where the archived programme is in view.
+async function openGuideInThePast(page) {
     await page.evaluate(() => window.app.navigateTo('guide'));
     await page.locator('#guide-prev').click();
     await page.locator('#guide-prev').click();
+}
+
+test('a past programme plays from the provider archive and can be sought', async ({ page }) => {
+    const browserErrors = [];
+    page.on('pageerror', error => browserErrors.push(error.message));
+
+    await signIn(page);
+    const source = await addArchiveSource(page, `catchup-${crypto.randomBytes(8).toString('hex')}`);
+    await page.reload();
+    await openGuideInThePast(page);
 
     const archived = page.locator('.epg-program.catchup', { hasText: 'Archived Test Programme' });
     await expect(archived).toBeVisible();
@@ -120,4 +148,68 @@ test('a past programme plays from the provider archive and can be sought', async
     requests = await catchupRequests();
     expect(requests.every(path => !path.includes('undefined'))).toBe(true);
     expect(browserErrors).toEqual([]);
+
+    await page.evaluate(() => window.app.player?.stop?.());
+    await removeSource(page, source.id);
+});
+
+test('catch-up starts and seeks on a provider account limited to one stream', async ({ page }) => {
+    const browserErrors = [];
+    page.on('pageerror', error => browserErrors.push(error.message));
+    // The fixture refuses a second concurrent stream for catchup-single-*.
+    const username = `catchup-single-${crypto.randomBytes(8).toString('hex')}`;
+
+    await signIn(page);
+    // MPEG-TS live streams hold one provider connection while they play.
+    await page.evaluate(async () => {
+        const response = await fetch('/api/settings', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ streamFormat: 'ts' })
+        });
+        if (!response.ok) throw new Error(`Settings update failed: ${response.status}`);
+    });
+    const source = await addArchiveSource(page, username);
+    await page.reload();
+
+    // Live TV takes the account's only stream.
+    await page.evaluate(() => window.app.navigateTo('guide'));
+    await expect.poll(() => page.evaluate(sourceId => (
+        (window.app?.channelList?.guideChannels || window.app?.channelList?.channels || [])
+            .some(item => String(item.sourceId) === String(sourceId) && String(item.streamId) === '1501')
+    ), source.id)).toBe(true);
+    await page.evaluate(async sourceId => {
+        const channel = (window.app.channelList.guideChannels || window.app.channelList.channels)
+            .find(item => String(item.sourceId) === String(sourceId) && String(item.streamId) === '1501');
+        await window.app.epgGuide.playChannel(channel.id, channel.sourceId);
+    }, source.id);
+    await expect(page.locator('#page-live')).toHaveClass(/active/);
+    await expect.poll(async () => (await singleStreamConnections(username)).active).toBe(1);
+    await expect.poll(() => page.evaluate(() => document.querySelector('#video-player')?.currentTime || 0))
+        .toBeGreaterThan(1);
+
+    // Catch-up started while live playback holds the stream.
+    await openGuideInThePast(page);
+    await page.locator('.epg-program.catchup', { hasText: 'Archived Test Programme' }).click();
+    await page.locator('#modal-catchup-watch').click();
+    await expect(page.locator('#page-watch')).toHaveClass(/active/);
+    await expect(page.locator('#watch-title')).toHaveText('Archived Test Programme');
+    await expect.poll(() => page.evaluate(() => document.querySelector('#watch-video')?.currentTime || 0))
+        .toBeGreaterThan(1);
+
+    // A seek beyond the current stream while it is still playing.
+    await page.evaluate(() => window.app.pages.watch.seekToContentTime(1800));
+    await expect.poll(() => page.evaluate(() => window.app.pages.watch.getCurrentPlaybackTime()))
+        .toBeGreaterThan(1801);
+    await expect(page.locator('#watch-title')).toHaveText('Archived Test Programme');
+
+    const connections = await singleStreamConnections(username);
+    expect(connections.refused).toEqual([]);
+    expect(connections.maxActive).toBe(1);
+    // Live, the recording, and the recording from the seek position.
+    expect(connections.total).toBeGreaterThanOrEqual(3);
+    expect(browserErrors).toEqual([]);
+
+    await page.evaluate(() => window.app.pages.watch.stop({ saveHistory: false }));
+    await removeSource(page, source.id);
 });

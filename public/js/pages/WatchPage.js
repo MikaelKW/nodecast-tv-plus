@@ -3148,7 +3148,8 @@ class WatchPage {
     /**
      * Resolve the provider recording of a past programme on an
      * archive-enabled channel, starting `offset` seconds into it. Throws when
-     * the provider archive cannot serve it, before anything is stopped.
+     * the provider's guide says it did not keep the programme, before
+     * anything is stopped.
      */
     async prepareCatchup(channel, programme, { offset = 0, returnPage = null } = {}) {
         const programmeStart = Date.parse(programme?.start);

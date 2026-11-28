@@ -92,6 +92,7 @@ function resolveRequest({ start, end, window, now = Date.now() }) {
         Math.max(1, Math.ceil((endMs - providerStart) / MINUTE_MS))
     );
     return {
+        requestedStart: startMs,
         providerStart,
         minutes,
         // Seconds of the requested programme time that precede startMs.
@@ -112,32 +113,37 @@ function buildTimeshiftUrl(source, streamId, providerStart, minutes, timeZone, c
     return `${baseUrl}/${segments.join('/')}`;
 }
 
-const PROBE_TIMEOUT_MS = 10 * 1000;
-
 /**
- * Ask the provider whether it serves the recording, reading at most its
- * first byte. A provider that advertises an archive may still refuse a
- * particular programme; finding out here keeps the browser's current
- * playback running and lets the guide show the refusal.
+ * Whether the provider's own guide marks the programme at `startMs` as
+ * archived. Xtream's `get_simple_data_table` lists each programme with
+ * `has_archive`; it is an API call, so unlike opening the recording it does
+ * not take one of the account's stream connections while playback runs.
+ *
+ * Returns true or false when a listing covers the time, and null when the
+ * provider's guide does not say (no table, no matching listing, or a
+ * programme still on air, which providers mark only once it has ended). The
+ * caller then lets playback try, because the provider's guide need not match
+ * the guide shown in the browser.
  */
-async function confirmAvailable(url, fetchImpl, { timeoutMs = PROBE_TIMEOUT_MS } = {}) {
-    let response;
-    try {
-        response = await fetchImpl(url, {
-            headers: { Range: 'bytes=0-0' },
-            signal: AbortSignal.timeout(timeoutMs)
-        });
-    } catch {
-        const error = new Error('The provider archive did not respond. Try again later.');
-        error.statusCode = 502;
-        throw error;
+function archiveListingStatus(table, startMs, now = Date.now()) {
+    const listings = Array.isArray(table?.epg_listings) ? table.epg_listings : [];
+    if (!Number.isFinite(startMs)) return null;
+    let status = null;
+    for (const listing of listings) {
+        const from = Number(listing?.start_timestamp) * 1000;
+        const to = Number(listing?.stop_timestamp) * 1000;
+        if (!Number.isFinite(from) || !Number.isFinite(to) || !(from <= startMs && startMs < to)) continue;
+        const flag = listing.has_archive;
+        if (flag === true || Number(flag) === 1) return true;
+        if (to <= now && (flag === false || flag === 0 || flag === '0')) status = false;
     }
-    await response.body?.cancel().catch(() => {});
-    if (response.ok) return;
-    const error = new Error(response.status >= 500
-        ? 'The provider archive is unavailable. Try again later.'
-        : 'The provider archive does not have this programme.');
-    error.statusCode = response.status >= 500 ? 502 : 404;
+    return status;
+}
+
+function assertArchived(table, startMs, now = Date.now()) {
+    if (archiveListingStatus(table, startMs, now) !== false) return;
+    const error = new Error('The provider archive does not have this programme.');
+    error.statusCode = 404;
     throw error;
 }
 
@@ -146,7 +152,8 @@ module.exports = {
     MAX_DURATION_MINUTES,
     archiveWindow,
     buildTimeshiftUrl,
-    confirmAvailable,
+    archiveListingStatus,
+    assertArchived,
     formatProviderTime,
     normalizeTimeZone,
     resolveRequest
