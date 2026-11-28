@@ -316,6 +316,10 @@ Source settings can control whether content appears in Live TV, Movies, or Serie
 
 For Xtream sources, administrators see the provider-reported account status below each source: active, trial, expired or another provider status, the end date, and connection usage when the provider reports it. **Test** refreshes the status; otherwise it is cached for 30 seconds. The values are a snapshot from the provider, not a live connection counter. Provider credentials are not included in the response, and source management remains available when the provider does not return account information.
 
+<p align="center">
+  <img src="docs/images/xtream-account-status.png" width="70%" alt="Xtream account status below a source in Settings" />
+</p>
+
 ## Live TV channel list
 
 On desktop-width windows (769 pixels and wider), the Live TV channel list can be resized while a channel is playing:
@@ -325,6 +329,10 @@ On desktop-width windows (769 pixels and wider), the Live TV channel list can be
 - Double-click the edge or press <kbd>Escape</kbd> while it is focused to return to the default width.
 
 The width ranges from 220 to 640 pixels and never exceeds 60% of the window. It is saved per browser, not per account. Narrow windows and phones keep the existing channel drawer.
+
+<p align="center">
+  <img src="docs/images/live-tv-resizable-channel-list.png" width="70%" alt="Live TV with a widened channel list" />
+</p>
 
 ## Playback and transcoding
 
