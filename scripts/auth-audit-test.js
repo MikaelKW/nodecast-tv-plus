@@ -322,7 +322,16 @@ async function testExpiredChallengeAudit() {
     const recorded = [];
     const memory = createMemoryAudit();
     const flowId = '6f1c2c1e-6c1d-4c6e-9d6a-2b1f3c4d5e6f';
-    stub('../server/db', { users: { getById: async id => (id === 7 ? { id: 7, username: 'steven' } : null) } });
+    stub('../server/db', {
+        users: { getById: async id => (id === 7 ? { id: 7, username: 'steven' } : null) },
+        userSecurity: {
+            authEpoch: user => Number(user?.authEpoch) || 0,
+            hasSecondFactor: () => true,
+            hasTotpFactor: () => true,
+            recoveryCodeHashes: () => [],
+            userPasskeys: () => []
+        }
+    });
     stub('../server/auth', { requireAuth: (req, res, next) => next(), requireAdmin: (req, res, next) => next() });
     stub('../server/services/totpService', { isAvailable: () => true });
     stub('../server/services/authAudit', {
@@ -330,6 +339,7 @@ async function testExpiredChallengeAudit() {
         record: entry => { recorded.push(entry); return memory.audit.record(entry); }
     });
     fresh('../server/services/twoFactorAuth');
+    fresh('../server/routes/securityChecks');
     fresh('../server/routes/totp');
 
     let server;
