@@ -87,6 +87,36 @@ test('a past programme plays from the provider archive and can be sought', async
     await expect(archived.locator('.epg-catchup-badge')).toBeVisible();
     const programmeStart = new Date(await archived.getAttribute('data-start'));
 
+    // Watch on one programme, then closing its dialog and opening another
+    // before the server answers: the late answer neither starts the first
+    // programme nor closes the second dialog.
+    const current = page.locator('.epg-program.catchup', { hasText: 'Current Test Programme' });
+    let releaseWatch;
+    const watchHeld = new Promise(resolve => { releaseWatch = resolve; });
+    let heldWatchRequests = 0;
+    await page.route('**/api/proxy/xtream/*/catchup/**', async route => {
+        heldWatchRequests += 1;
+        await watchHeld;
+        await route.continue();
+    });
+    await archived.click();
+    await page.locator('#modal-catchup-watch').click();
+    await expect.poll(() => heldWatchRequests).toBe(1);
+    await page.locator('#modal-close').click();
+    await expect(page.locator('#modal')).not.toHaveClass(/active/);
+    await current.click();
+    await expect(page.locator('#modal-title')).toHaveText('Current Test Programme');
+    releaseWatch();
+    await page.waitForTimeout(2000);
+    await page.unroute('**/api/proxy/xtream/*/catchup/**');
+    await expect(page.locator('#modal')).toHaveClass(/active/);
+    await expect(page.locator('#modal-title')).toHaveText('Current Test Programme');
+    await expect(page.locator('#modal-catchup-watch')).toBeEnabled();
+    await expect(page.locator('#page-guide')).toHaveClass(/active/);
+    await expect(page.locator('#page-watch')).not.toHaveClass(/active/);
+    expect(await catchupRequests()).toEqual([]);
+    await page.locator('#modal-close').click();
+
     await archived.click();
     await expect(page.locator('#modal')).toContainText('The provider keeps 2 days of this channel.');
     await page.locator('#modal-catchup-watch').click();

@@ -1027,6 +1027,10 @@ class EpgGuide {
             error.className = 'epg-catchup-error hidden';
             error.setAttribute('role', 'alert');
             body.append(error);
+            // Closing this dialog or opening another programme while the
+            // server answers cancels the request: the dialog's own Watch
+            // button must still be shown in an open dialog.
+            const superseded = () => !watch.isConnected || !modal.classList.contains('active');
             watch.onclick = async () => {
                 const watchPage = window.app?.pages?.watch;
                 if (!watchPage) return;
@@ -1034,7 +1038,7 @@ class EpgGuide {
                 error.classList.add('hidden');
                 let prepared;
                 try {
-                    // Ask the provider first so a refusal is shown here,
+                    // Ask the server first so a refusal is shown here,
                     // before the current playback is interrupted.
                     prepared = await watchPage.prepareCatchup(channel, {
                         title: data.title,
@@ -1043,11 +1047,13 @@ class EpgGuide {
                         stop: data.stop
                     });
                 } catch (err) {
+                    if (superseded()) return;
                     error.textContent = err?.message || 'The provider archive could not play this programme.';
                     error.classList.remove('hidden');
                     watch.disabled = false;
                     return;
                 }
+                if (superseded()) return;
                 close();
                 try {
                     await watchPage.play(prepared.content, prepared.url);
