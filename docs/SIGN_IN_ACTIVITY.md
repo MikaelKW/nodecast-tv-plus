@@ -6,7 +6,7 @@ Administrators can browse the sign-in log in **Settings > Logs**. It records suc
   <img src="images/sign-in-activity-log.png" width="80%" alt="Sign-in activity in Settings > Logs" />
 </p>
 
-Password, verification-code and recovery-code fields, session cookies and authentication tokens are excluded from recording. Attempted usernames are recorded with character and length limits and can contain sensitive information accidentally entered in that field. Account names, addresses and client details remain personal data. The sign-in log is separate from the sanitized Diagnostics support snapshot.
+Password, verification-code and recovery-code fields, passkey responses, session cookies and authentication tokens are excluded from recording. Attempted usernames are recorded with character and length limits and can contain sensitive information accidentally entered in that field. Account names, addresses and client details remain personal data. The sign-in log is separate from the sanitized Diagnostics support snapshot.
 
 ## Retention and privacy
 
