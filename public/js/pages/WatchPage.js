@@ -146,6 +146,7 @@ class WatchPage {
         // Transcode session deletions still waiting for the server, and
         // whether the loaded stream's session is already being deleted.
         this.pendingSessionTeardowns = new Set();
+        this.pendingSessionStarts = new Set();
         this.sessionRetired = false;
         this.currentTranscodeOptions = null;
         this.seekChanging = false;
@@ -655,7 +656,23 @@ class WatchPage {
     /**
      * Start a HLS transcode session
      */
-    async startTranscodeSession(url, options = {}, playId = this._diagnosticPlayId) {
+    /**
+     * Session start requests still waiting for the server. The server has
+     * already connected FFmpeg to the provider when it answers, so releasing
+     * the provider stream has to wait for them as well.
+     */
+    trackSessionStart(attempt) {
+        const settled = attempt.then(() => {}, () => {});
+        this.pendingSessionStarts.add(settled);
+        settled.finally(() => this.pendingSessionStarts.delete(settled));
+        return attempt;
+    }
+
+    startTranscodeSession(url, options = {}, playId = this._diagnosticPlayId) {
+        return this.trackSessionStart(this.requestTranscodeSession(url, options, playId));
+    }
+
+    async requestTranscodeSession(url, options = {}, playId = this._diagnosticPlayId) {
         try {
             this.assertPlaybackRequestCurrent(playId);
             console.log('[WatchPage] Starting HLS transcode session...', options);
@@ -3280,16 +3297,28 @@ class WatchPage {
      */
     async releaseProviderStreams() {
         const livePlayer = this.app?.player;
-        if (livePlayer?.currentSessionId) {
-            livePlayer.stop?.({ skipSessionCleanup: true });
+        const release = async () => {
+            if (livePlayer?.currentSessionId) {
+                livePlayer.stop?.({ skipSessionCleanup: true });
+            }
+            await Promise.all([
+                this.stopTranscodeSession(),
+                livePlayer?.stopTranscodeSession?.(),
+                // Deletions started earlier, by an overlapping seek or a stop.
+                ...this.pendingSessionTeardowns,
+                ...(livePlayer?.pendingSessionTeardowns || [])
+            ]);
+        };
+        await release();
+        // A session start still waiting for the server already holds a
+        // provider connection: wait for it, then close what it opened. A
+        // superseded start deletes its own session before it settles.
+        for (let round = 0; round < 5; round++) {
+            const starts = [...this.pendingSessionStarts, ...(livePlayer?.pendingSessionStarts || [])];
+            if (starts.length === 0) break;
+            await Promise.all(starts);
+            await release();
         }
-        await Promise.all([
-            this.stopTranscodeSession(),
-            livePlayer?.stopTranscodeSession?.(),
-            // Deletions started earlier, by an overlapping seek or a stop.
-            ...this.pendingSessionTeardowns,
-            ...(livePlayer?.pendingSessionTeardowns || [])
-        ]);
     }
 
     async playCatchup(channel, programme, options = {}) {

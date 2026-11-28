@@ -490,6 +490,30 @@ test('catch-up starts and seeks on a provider account limited to one stream', as
         .toBeGreaterThan(inPlaceTarget + 1);
     await page.unroute('**/api/proxy/xtream/*/catchup/**');
 
+    // Session starts the server has begun but not yet answered already hold
+    // the provider connection: the server starts FFmpeg before it replies.
+    const slowStarts = { answered: 0, received: 0 };
+    await page.route('**/api/transcode/session', async route => {
+        if (route.request().method() !== 'POST') return route.fallback();
+        const response = await route.fetch();
+        slowStarts.received += 1;
+        await new Promise(resolve => setTimeout(resolve, 2000));
+        await route.fulfill({ response });
+        slowStarts.answered += 1;
+    });
+    await expect.poll(() => page.evaluate(() => window.app.pages.watch.currentSessionId)).toBeTruthy();
+    // A second seek while the first seek's session start is pending.
+    await page.evaluate(() => { void window.app.pages.watch.seekToContentTime(1500); });
+    await expect.poll(() => slowStarts.received).toBe(1);
+    await page.evaluate(() => { void window.app.pages.watch.seekToContentTime(2100); });
+    await expect.poll(() => page.evaluate(() => window.app.pages.watch.getCurrentPlaybackTime()), { timeout: 30_000 })
+        .toBeGreaterThan(2101);
+    expect((await singleStreamConnections(username)).refused).toEqual([]);
+    // Watch live while a seek's session start is pending.
+    await expect.poll(() => page.evaluate(() => window.app.pages.watch.currentSessionId)).toBeTruthy();
+    const receivedBeforeLive = slowStarts.received;
+    await page.evaluate(() => { void window.app.pages.watch.seekToContentTime(900); });
+    await expect.poll(() => slowStarts.received).toBe(receivedBeforeLive + 1);
     // Watch live from a managed archive session waits until the session has
     // closed its provider connection.
     await page.locator('#watch-live-btn').click();
@@ -498,6 +522,7 @@ test('catch-up starts and seeks on a provider account limited to one stream', as
     await expect.poll(() => page.evaluate(() => document.querySelector('#video-player')?.currentTime || 0))
         .toBeGreaterThan(1);
     await page.unroute('**/api/transcode/*');
+    await page.unroute('**/api/transcode/session');
 
     const connections = await singleStreamConnections(username);
     expect(connections.refused).toEqual([]);
