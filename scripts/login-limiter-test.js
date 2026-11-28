@@ -11,6 +11,7 @@ const root = path.resolve(__dirname, '..');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const ACCOUNT_LIMIT = 5;
 const ADDRESS_LIMIT = 25;
+const PROXY_ACCOUNT_LIMIT = 25;
 const WINDOW_SECONDS = 15 * 60;
 const USERNAME = 'limit-owner';
 
@@ -133,9 +134,9 @@ async function failAddress(base, addressFor, prefix, count = ADDRESS_LIMIT) {
     const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'nodecast-login-limiter-'));
     let server;
     try {
-        // The default proxy trust honours forwarded addresses from loopback and
-        // private networks, so the test client can act as a reverse proxy.
-        server = await startServer(path.join(temporary, 'trusted'), '');
+        // TRUST_PROXY names the proxy (the test client on loopback), so the
+        // limiters key on the forwarded client address.
+        server = await startServer(path.join(temporary, 'trusted'), 'loopback');
         const { password } = server;
 
         await failAccount(server.base, () => '198.51.100.10');
@@ -167,6 +168,37 @@ async function failAddress(base, addressFor, prefix, count = ADDRESS_LIMIT) {
             'A different IPv6 /56 keeps its own account allowance');
         await stopServer(server);
 
+        // Even behind a named proxy, rotating forwarded addresses cannot grant
+        // unlimited guesses: failures per account are also capped per proxy.
+        server = await startServer(path.join(temporary, 'proxy-account'), 'loopback');
+        for (let i = 0; i < PROXY_ACCOUNT_LIMIT; i++) {
+            assertRejected(await login(server.base, { password: 'wrong-password', address: `198.51.100.${i + 1}` }),
+                `Failed sign-in ${i + 1} for the account from rotating clients stays below the proxy limit`);
+        }
+        assertLimited(await login(server.base, { password: server.password, address: '198.51.100.200' }),
+            'Rotating forwarded addresses hit the per-proxy account limit');
+        assertRejected(await login(server.base, { username: 'another-user', password: 'wrong-password', address: '198.51.100.201' }),
+            'The per-proxy account limit does not block other accounts');
+        await stopServer(server);
+
+        // With the default trust list a LAN client connecting directly is a
+        // trusted hop, so its forwarded header must not split or reset its
+        // allowance: the connecting address keys the limiters.
+        server = await startServer(path.join(temporary, 'default'), '');
+        await failAccount(server.base, i => `198.51.100.${i + 1}`);
+        assertLimited(await login(server.base, { password: server.password, address: '198.51.100.100' }),
+            'Rotating forwarded addresses from one direct client hit the account limit');
+        await failAddress(server.base, i => `198.51.100.${i + 101}`, 'unknown-default', ADDRESS_LIMIT - ACCOUNT_LIMIT);
+        assertLimited(await login(server.base, { username: 'another-user', password: 'wrong-password', address: '203.0.113.50' }),
+            'Rotating forwarded addresses from one direct client hit the address limit');
+        assertLimited(await login(server.base, { username: 'another-user', password: 'wrong-password', address: '2001:db8::1' }),
+            'A forwarded IPv6 address from a direct client does not reset the allowance');
+        if (ipv6) {
+            assertSignedIn(await login(server.base6, { password: server.password }),
+                'A direct IPv6 client keeps its own allowance');
+        }
+        await stopServer(server);
+
         // Without proxy trust, forwarded addresses must not split or reset the
         // allowance of the connecting client.
         server = await startServer(path.join(temporary, 'untrusted'), 'false');
@@ -185,7 +217,7 @@ async function failAddress(base, addressFor, prefix, count = ADDRESS_LIMIT) {
                 'A direct IPv6 client keeps its own allowance');
         }
 
-        console.log(`Login-limiter client keys, proxy trust, IPv4-mapped and IPv6 grouping passed${ipv6 ? '' : ' (IPv6 loopback unavailable; direct IPv6 check skipped)'}.`);
+        console.log(`Login-limiter client keys, proxy trust, per-proxy account cap, IPv4-mapped and IPv6 grouping passed${ipv6 ? '' : ' (IPv6 loopback unavailable; direct IPv6 checks skipped)'}.`);
     } finally {
         await stopServer(server);
         await fs.rm(temporary, { recursive: true, force: true });
