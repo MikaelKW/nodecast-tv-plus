@@ -5,8 +5,8 @@ Back up before every upgrade. A release can change how data in `/app/data` is st
 ## Before upgrading
 
 1. Stop the container so the SQLite database and its write-ahead log are copied together.
-2. Back up the complete `/app/data` volume. It contains `db.json` (accounts, sources and settings), `content.db` with its `-wal` and `-shm` files (catalogue, guide, favorites, watch history and the sign-in log) and the installation identifier.
-3. Back up the deployment secrets: `JWT_SECRET`, `SESSION_SECRET` and, when authenticator-app 2FA is in use, `TOTP_ENCRYPTION_KEY`. They are usually in `.env` or the container platform's configuration.
+2. Back up the complete `/app/data` volume. It contains `db.json` (accounts with their passkeys and two-factor settings, sources and settings), `content.db` with its `-wal` and `-shm` files (catalogue, guide, favorites, watch history and the sign-in log) and the installation identifier.
+3. Back up the deployment secrets: `JWT_SECRET`, `SESSION_SECRET` and, when authenticator-app 2FA is in use or recovery codes were created before v2.8.0, `TOTP_ENCRYPTION_KEY`. When passkeys are used, also note the `APP_ORIGIN` value. They are usually in `.env` or the container platform's configuration.
 4. Record the image tag or digest that is currently running.
 
 Then pull the new image and recreate the container with the same data volume and secrets, as described under [Updating](../README.md#updating).
@@ -33,6 +33,14 @@ Older versions could overwrite a catalogue entry with another entry of a differe
 
 Watch progress that an older version had already overwritten cannot be recovered.
 
+### Passkeys
+
+v2.8.0 adds passkeys for local accounts, both for signing in without a password and as a second step after the password. They are optional: existing passwords, authenticator apps and recovery codes keep working without changes.
+
+Passkeys are only offered when `APP_ORIGIN` is set to the HTTPS address used to open NodeCast TV Plus, such as `APP_ORIGIN=https://tv.example.com`. The host name in that address is the passkey relying-party ID, and browsers only allow passkeys in a secure context. An IP address or plain HTTP address, such as `http://192.168.1.20:3000`, cannot be used; `http://localhost` is accepted for local testing. `NODECAST_BASE_PATH` does not affect passkeys. Changing the host name later means passkeys must be registered again. See [two-factor authentication and passkeys](../README.md#two-factor-authentication-and-passkeys).
+
+Recovery codes created before v2.8.0 keep working and still require the same `TOTP_ENCRYPTION_KEY`. Codes created or regenerated in v2.8.0 do not depend on that key.
+
 ### Rolling back from v2.8.0
 
 The supported rollback is:
@@ -43,7 +51,7 @@ The supported rollback is:
 
 Do not start v2.7.2 directly against data that v2.8.0 has converted. Such an in-place downgrade can create duplicate catalogue or Continue Watching entries and reset individual item or category visibility. Starting v2.8.0 again repairs old-format catalogue keys and duplicate categories, but cannot restore settings or progress lost while the older version ran.
 
-Restoring the backup also discards changes made after the upgrade, including new watch progress, settings and sign-in log entries.
+Restoring the backup also discards changes made after the upgrade, including new watch progress, settings, sign-in log entries, passkeys, and authenticator-app and recovery-code changes. v2.7.2 does not support passkeys: an account that relied only on a passkey as its second step could sign in with its password alone, and recovery codes changed in v2.8.0 are not recognized. This is another reason not to run v2.7.2 against converted data.
 
 ### Configuration
 
