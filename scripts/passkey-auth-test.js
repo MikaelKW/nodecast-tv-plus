@@ -61,7 +61,7 @@ async function waitForServer(baseUrl, child, timeoutMs = 30000) {
     throw new Error('Server did not become ready.');
 }
 
-async function startServer(dataDirectory, secrets, { appOrigin = true } = {}) {
+async function startServer(dataDirectory, secrets, { appOrigin = true, env = {} } = {}) {
     const port = await getFreePort();
     const baseUrl = `http://127.0.0.1:${port}`;
     const origin = `http://localhost:${port}`;
@@ -85,7 +85,8 @@ async function startServer(dataDirectory, secrets, { appOrigin = true } = {}) {
             OIDC_TOKEN_URL: '',
             OIDC_USERINFO_URL: '',
             DISABLE_LOCAL_AUTH: '',
-            OIDC_AUTO_REDIRECT: ''
+            OIDC_AUTO_REDIRECT: '',
+            ...env
         },
         stdio: ['ignore', 'pipe', 'pipe']
     });
@@ -195,7 +196,9 @@ async function run() {
         assert.equal(setup.status, 201);
 
         const availability = await request('/api/auth/passkeys/availability');
-        assert.deepEqual(availability.payload, { available: true, origin: server.origin, rpID: 'localhost' });
+        assert.deepEqual(availability.payload, {
+            available: true, origin: server.origin, rpID: 'localhost', passwordlessSignIn: true
+        });
 
         // Adding a passkey requires the current password.
         const wrongPassword = await request('/api/auth/passkeys/registration/options', {
@@ -683,6 +686,7 @@ async function run() {
         const unavailable = await request('/api/auth/passkeys/availability');
         assert.equal(unavailable.payload.available, false);
         assert.equal(unavailable.payload.reason, 'APP_ORIGIN_MISSING');
+        assert.equal(unavailable.payload.passwordlessSignIn, false);
         const fallbackLogin = await beginPasswordLogin('FallbackViewer', fallbackPassword);
         assert.deepEqual(fallbackLogin.methods, ['recovery']);
         const fallbackVerified = await request('/api/auth/2fa/verify', {
@@ -694,6 +698,20 @@ async function run() {
         });
         assert.equal(unavailableOptions.status, 503);
         assert.equal((await request('/api/auth/passkeys/login/options', { method: 'POST', body: {} })).status, 503);
+
+        await stopServer(server.child);
+        outputs.push(server.getOutput());
+
+        // With local sign-in disabled, passwordless sign-in is not offered,
+        // but passkeys remain available as the second factor after single
+        // sign-on.
+        server = await startServer(dataDirectory, secrets, { env: { DISABLE_LOCAL_AUTH: 'true' } });
+        request = client(server.baseUrl);
+        const ssoOnly = await request('/api/auth/passkeys/availability');
+        assert.deepEqual(ssoOnly.payload, {
+            available: true, origin: server.origin, rpID: 'localhost', passwordlessSignIn: false
+        });
+        assert.equal((await request('/api/auth/passkeys/login/options', { method: 'POST', body: {} })).status, 403);
 
         await stopServer(server.child);
         outputs.push(server.getOutput());
