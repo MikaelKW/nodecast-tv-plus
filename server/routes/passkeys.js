@@ -58,12 +58,16 @@ function signInIpKey(req) {
     return `passkey:${req.socket?.remoteAddress || 'unknown'}`;
 }
 
-/** Public: whether the login page should offer passkey sign-in. */
+/**
+ * Public: whether passkeys work on this server, and whether the login page may
+ * offer passwordless sign-in. Disabling local sign-in removes only the latter;
+ * a passkey stays usable as the second factor after single sign-on.
+ */
 router.get('/availability', limitSecurityRequests, (req, res) => {
     const availability = passkeyService.publicAvailability();
     res.json({
         ...availability,
-        available: availability.available && authenticationConfig.localAuthEnabled
+        passwordlessSignIn: availability.available && authenticationConfig.localAuthEnabled
     });
 });
 

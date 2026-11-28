@@ -511,7 +511,9 @@
         async function configurePasskeyLogin() {
             const section = document.getElementById('passkey-login-section');
             const availability = await loadPasskeyAvailability();
-            if (availability) section.hidden = Boolean(NodeCastPasskeys.unavailableReason(availability));
+            if (availability) {
+                section.hidden = !availability.passwordlessSignIn || Boolean(NodeCastPasskeys.unavailableReason(availability));
+            }
         }
 
         async function checkSetupRequired() {
