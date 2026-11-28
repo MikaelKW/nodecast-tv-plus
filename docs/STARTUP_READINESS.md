@@ -8,6 +8,10 @@ Saved usable catalogues are available after local preparation, even if a later r
 
 The initial waiting period is limited to five minutes. When that limit expires, sign-in becomes available and a healthy import continues under its existing synchronization lock. A first import that stops making progress for 30 seconds is stopped. Network reads and database batches count as progress. These limits do not impose a minimum startup delay.
 
+<p align="center">
+  <img src="images/startup-waiting.png" width="70%" alt="Sign-in page showing Server is starting. Please wait." />
+</p>
+
 Existing source synchronization status remains available to administrators in Settings. Public startup information contains only the coarse application state, without provider information. Container health is separate from catalogue readiness.
 
 Malformed provider data and temporary database contention can leave an import incomplete and the application usable in degraded mode. Critical local storage failures during required startup work, such as a full disk, a read-only or corrupt database, or an I/O or permission error, produce a failed startup state and an unavailable health response. A normal shutdown uses the generic waiting state rather than reporting a failed startup.
