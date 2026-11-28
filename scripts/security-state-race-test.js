@@ -296,6 +296,22 @@ async function run() {
             body: { password: resetUser.password, ...factor }
         })).status, 401, 'A passkey challenge issued before the password change must not verify.');
 
+        // Regenerating the recovery codes revokes the previous set, so a
+        // registration authorized before the regeneration must not complete.
+        const codesRegistration = await request(resetUser, '/api/auth/passkeys/registration/options', {
+            body: { password: resetUser.password, ...await passkeyFactor(resetUser, resetUserKey) }
+        });
+        assert.equal(codesRegistration.status, 200, JSON.stringify(codesRegistration.payload));
+        const regenerated = await request(resetUser, '/api/auth/2fa/recovery-codes', {
+            body: { password: resetUser.password, ...await passkeyFactor(resetUser, resetUserKey) }
+        });
+        assert.equal(regenerated.status, 200, JSON.stringify(regenerated.payload));
+        const registrationAfterCodes = await request(resetUser, '/api/auth/passkeys/registration/verify', {
+            body: { response: new SoftwareAuthenticator({ rpId: 'localhost', origin: ORIGIN }).register(codesRegistration.payload.options), name: 'Late' }
+        });
+        assert.equal(registrationAfterCodes.status, 409, 'A registration authorized before the codes were replaced must fail.');
+        assert.equal(db.userSecurity.userPasskeys(await current(resetUser)).length, 1);
+
         // Other account edits leave pending steps valid.
         const epochBefore = db.userSecurity.authEpoch(await current(resetUser));
         await db.users.update(resetUser.id, { username: 'PasswordResetRenamed', role: 'viewer' });

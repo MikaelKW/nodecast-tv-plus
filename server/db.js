@@ -853,6 +853,9 @@ const users = {
       requireVerifiedAuthEpoch(user, expectedAuthEpoch);
       if (!hasSecondFactor(user)) return { changed: false, result: false };
       user.recoveryCodes = { hashes: [...recoveryCodeHashes], createdAt: new Date().toISOString() };
+      // The previous codes are revoked, so steps that one of them authorized
+      // must not complete.
+      advanceAuthEpoch(user);
       return { result: true };
     });
   },
