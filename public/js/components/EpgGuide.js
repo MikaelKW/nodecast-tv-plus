@@ -1027,13 +1027,18 @@ class EpgGuide {
             error.className = 'epg-catchup-error hidden';
             error.setAttribute('role', 'alert');
             body.append(error);
-            // Closing this dialog or opening another programme while the
-            // server answers cancels the request: the dialog's own Watch
-            // button must still be shown in an open dialog.
-            const superseded = () => !watch.isConnected || !modal.classList.contains('active');
+            // Closing this dialog, opening another programme or leaving the
+            // page while the server answers cancels the request: the dialog's
+            // own Watch button must still be shown in an open dialog on the
+            // page it was opened from.
+            let originPage = null;
+            const superseded = () => !watch.isConnected
+                || !modal.classList.contains('active')
+                || window.app?.currentPage !== originPage;
             watch.onclick = async () => {
                 const watchPage = window.app?.pages?.watch;
                 if (!watchPage) return;
+                originPage = window.app?.currentPage;
                 watch.disabled = true;
                 error.classList.add('hidden');
                 let prepared;
@@ -1053,6 +1058,10 @@ class EpgGuide {
                     watch.disabled = false;
                     return;
                 }
+                if (superseded()) return;
+                // A provider account limited to one stream needs the current
+                // one closed before the recording opens.
+                await watchPage.releaseProviderStreams();
                 if (superseded()) return;
                 close();
                 try {

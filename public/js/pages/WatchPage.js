@@ -1812,8 +1812,10 @@ class WatchPage {
         // Handle resumption
         if (this.resumeTime > 0 && this.video) {
             const duration = this.video.duration;
-            // Only resume if not near the end (95%)
-            if (!duration || this.resumeTime < duration * 0.95) {
+            // Only resume if not near the end (95%). Catch-up is not resumed:
+            // its offset skips the lead-in of a minute-aligned recording and
+            // always applies, also near the end of the programme.
+            if (!duration || this.catchup || this.resumeTime < duration * 0.95) {
                 console.log(`[WatchPage] Resuming at ${this.resumeTime}s`);
                 this.video.currentTime = this.resumeTime;
             }
@@ -3224,6 +3226,23 @@ class WatchPage {
         };
     }
 
+    /**
+     * Stop the managed sessions of both players and wait until the server
+     * has closed them, and with them their provider connections. Starting
+     * the next stream first can be refused by a provider account limited to
+     * one stream. Direct and remux streams close with their browser request.
+     */
+    async releaseProviderStreams() {
+        const livePlayer = this.app?.player;
+        if (livePlayer?.currentSessionId) {
+            livePlayer.stop?.({ skipSessionCleanup: true });
+        }
+        await Promise.all([
+            this.stopTranscodeSession(),
+            livePlayer?.stopTranscodeSession?.()
+        ]);
+    }
+
     async playCatchup(channel, programme, options = {}) {
         const prepared = await this.prepareCatchup(channel, programme, options);
         await this.play(prepared.content, prepared.url);
@@ -3280,6 +3299,8 @@ class WatchPage {
                 this.updateTranscodeStatus('warning', 'Seek unavailable in the provider archive');
                 return;
             }
+            if (superseded()) return;
+            await this.releaseProviderStreams();
             if (superseded()) return;
             await this.play(prepared.content, prepared.url, { autoPlay: shouldResume, selections });
         } catch (error) {

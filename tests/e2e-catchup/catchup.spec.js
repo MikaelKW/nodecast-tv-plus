@@ -119,6 +119,30 @@ test('a past programme plays from the provider archive and can be sought', async
     expect(await catchupRequests()).toEqual([]);
     await page.locator('#modal-close').click();
 
+    // Leaving the guide, as browser Back does, while the answer is pending
+    // also cancels the start, even though the shared dialog stays open.
+    let releaseLeave;
+    const leaveHeld = new Promise(resolve => { releaseLeave = resolve; });
+    heldWatchRequests = 0;
+    await page.route('**/api/proxy/xtream/*/catchup/**', async route => {
+        heldWatchRequests += 1;
+        await leaveHeld;
+        await route.continue();
+    });
+    await archived.click();
+    await page.locator('#modal-catchup-watch').click();
+    await expect.poll(() => heldWatchRequests).toBe(1);
+    await page.evaluate(() => window.app.navigateTo('live'));
+    await expect(page.locator('#page-live')).toHaveClass(/active/);
+    releaseLeave();
+    await page.waitForTimeout(2000);
+    await page.unroute('**/api/proxy/xtream/*/catchup/**');
+    await expect(page.locator('#page-live')).toHaveClass(/active/);
+    await expect(page.locator('#page-watch')).not.toHaveClass(/active/);
+    expect(await catchupRequests()).toEqual([]);
+    await page.evaluate(() => document.getElementById('modal').classList.remove('active'));
+    await openGuideInThePast(page);
+
     await archived.click();
     await expect(page.locator('#modal')).toContainText('The provider keeps 2 days of this channel.');
     await page.locator('#modal-catchup-watch').click();
@@ -162,10 +186,28 @@ test('a past programme plays from the provider archive and can be sought', async
     const endSeekStart = providerTime(new Date(programmeStart.getTime() + 59 * 60 * 1000));
     await expect.poll(async () => (await catchupRequests())
         .some(path => path.endsWith(`/1/${endSeekStart}/1501.ts`))).toBe(true);
-    // The fixture recording is shorter than the minute requested, so playback
-    // only shows that the new stream started from that minute.
+    // The final minute starts 59 seconds before the requested position. The
+    // fixture plays through the progressive remux, which cannot seek, so
+    // the stream starts at that minute.
     await expect.poll(() => page.evaluate(() => window.app.pages.watch.getCurrentPlaybackTime()))
         .toBeGreaterThanOrEqual(3540);
+    // A seekable stream skips the lead-in even when it is most of the
+    // stream, unlike resuming a movie near its end.
+    expect(await page.evaluate(() => {
+        const watch = window.app.pages.watch;
+        const { video, sourceDuration } = watch;
+        const stream = { duration: 60, currentTime: 0, videoHeight: 0 };
+        watch.video = stream;
+        watch.resumeTime = 59;
+        try {
+            watch.onMetadataLoaded();
+        } finally {
+            watch.video = video;
+            watch.sourceDuration = sourceDuration;
+            watch.updateDurationDisplay();
+        }
+        return stream.currentTime;
+    })).toBe(59);
     await expect(page.locator('#watch-transcode-status')).not.toContainText('Seek unavailable');
 
     // A seek keeps the chosen quality limit, audio track and subtitles.
@@ -291,11 +333,31 @@ test('catch-up starts and seeks on a provider account limited to one stream', as
         .toBeGreaterThan(1801);
     await expect(page.locator('#watch-title')).toHaveText('Archived Test Programme');
 
+    // Seeks between managed sessions (a quality limit) wait until the old
+    // session has closed its provider connection, even when that is slow.
+    await page.evaluate(() => { window.app.pages.watch.playbackQuality = '480p'; });
+    await page.evaluate(() => window.app.pages.watch.seekToContentTime(2400));
+    await expect.poll(() => page.evaluate(() => window.app.pages.watch.currentSessionId)).toBeTruthy();
+    await expect.poll(() => page.evaluate(() => window.app.pages.watch.getCurrentPlaybackTime()))
+        .toBeGreaterThan(2401);
+    let slowDeletes = 0;
+    await page.route('**/api/transcode/*', async route => {
+        if (route.request().method() !== 'DELETE') return route.fallback();
+        slowDeletes += 1;
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        await route.continue();
+    });
+    await page.evaluate(() => window.app.pages.watch.seekToContentTime(1200));
+    await expect.poll(() => slowDeletes).toBeGreaterThanOrEqual(1);
+    await expect.poll(() => page.evaluate(() => window.app.pages.watch.getCurrentPlaybackTime()))
+        .toBeGreaterThan(1201);
+    await page.unroute('**/api/transcode/*');
+
     const connections = await singleStreamConnections(username);
     expect(connections.refused).toEqual([]);
     expect(connections.maxActive).toBe(1);
-    // Live, the recording, and the recording from the seek position.
-    expect(connections.total).toBeGreaterThanOrEqual(3);
+    // Live, the recording, and the recording from each seek position.
+    expect(connections.total).toBeGreaterThanOrEqual(5);
     expect(browserErrors).toEqual([]);
 
     await page.evaluate(() => window.app.pages.watch.stop({ saveHistory: false }));
