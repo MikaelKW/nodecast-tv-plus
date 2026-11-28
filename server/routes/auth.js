@@ -180,6 +180,9 @@ router.get('/oidc/callback',
         try {
             if (twoFactorAuth.hasSecondFactor(req.user)) {
                 if (twoFactorAuth.availableMethods(req.user).length === 0) {
+                    authAudit.recordRequest(req, {
+                        event: 'sign_in', outcome: 'failure', method: 'sso', reason: 'mfa_unavailable', user: req.user
+                    });
                     return res.status(503).send('Two-factor authentication is temporarily unavailable.');
                 }
                 auth.clearAuthCookie(req, res);
@@ -331,10 +334,13 @@ router.post('/login', (req, res, next) => {
             // sign-in a two-step process.
             if (twoFactorAuth.hasSecondFactor(user)) {
                 if (twoFactorAuth.availableMethods(user).length === 0) {
+                    audit({ outcome: 'failure', reason: 'mfa_unavailable', user });
                     return res.status(503).json({ error: 'Two-factor authentication is temporarily unavailable.' });
                 }
                 auth.clearAuthCookie(req, res);
-                await twoFactorAuth.beginChallenge(req, user);
+                const flowId = authAudit.createFlowId();
+                await twoFactorAuth.beginChallenge(req, user, { firstFactor: 'password', flowId });
+                audit({ outcome: 'mfa_required', user, flowId });
                 return res.json({ requiresTwoFactor: true, methods: twoFactorAuth.availableMethods(user) });
             }
 

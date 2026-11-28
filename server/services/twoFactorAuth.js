@@ -46,7 +46,9 @@ async function beginChallenge(req, user, { firstFactor = 'password', flowId = nu
         challengeId: crypto.randomBytes(24).toString('base64url'),
         userId: user.id,
         authEpoch: authEpoch(user),
-        expiresAt: Date.now() + CHALLENGE_TTL_MS
+        expiresAt: Date.now() + CHALLENGE_TTL_MS,
+        firstFactor: firstFactor === 'sso' ? 'sso' : 'password',
+        flowId: typeof flowId === 'string' ? flowId : null
     };
     await saveSession(req);
 }

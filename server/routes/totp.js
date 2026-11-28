@@ -7,6 +7,7 @@ const recoveryCodes = require('../services/recoveryCodes');
 const passkeyService = require('../services/passkeyService');
 const twoFactorAuth = require('../services/twoFactorAuth');
 const { twoFactorLimiter } = require('../services/authRateLimiter');
+const authAudit = require('../services/authAudit');
 const {
     REAUTH_PASSKEY_PURPOSE,
     createSecurityRequestLimiter,
@@ -113,10 +114,15 @@ router.post('/verify', limitSecurityRequests, async (req, res) => {
         }
 
         const key = `login:${challenge.userId}:${challenge.challengeId}`;
-        if (!enforceLimiter(res, twoFactorLimiter, key)) return;
+        if (!enforceLimiter(res, twoFactorLimiter, key)) {
+            const blockedUser = await db.users.getById(challenge.userId).catch(() => null);
+            audit({ outcome: 'failure', reason: 'mfa_rate_limited', user: blockedUser || { id: challenge.userId } });
+            return;
+        }
 
-        const user = await db.users.getById(challenge.userId);
+        user = await db.users.getById(challenge.userId);
         if (!twoFactorAuth.challengeMatchesUser(challenge, user)) {
+            audit({ outcome: 'failure', reason: 'mfa_challenge_invalid', user: user || { id: challenge.userId } });
             await twoFactorAuth.clearChallenge(req);
             return res.status(401).json({ error: 'The two-factor challenge is no longer valid.' });
         }

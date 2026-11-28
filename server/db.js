@@ -1001,6 +1001,7 @@ module.exports = {
   checkHealth,
   mutateDb,
   sources,
+  sourceConnectionRevision,
   hiddenItems,
   favorites,
   settings,
