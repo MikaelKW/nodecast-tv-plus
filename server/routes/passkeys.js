@@ -8,6 +8,7 @@ const authenticationConfig = require('../config/authentication');
 const recoveryCodes = require('../services/recoveryCodes');
 const passkeyService = require('../services/passkeyService');
 const twoFactorAuth = require('../services/twoFactorAuth');
+const authAudit = require('../services/authAudit');
 const { passwordIpLimiter } = require('../services/authRateLimiter');
 const {
     createSecurityRequestLimiter,
@@ -43,6 +44,14 @@ function requireLocalAccount(user, res) {
         return false;
     }
     return true;
+}
+
+/**
+ * Record a passwordless sign-in attempt. Assertions and challenges are never
+ * passed to the audit log; only the outcome, reason and account are kept.
+ */
+function auditPasswordless(context, entry) {
+    authAudit.record({ event: 'sign_in', method: 'passkey', context, ...entry });
 }
 
 function signInIpKey(req) {
@@ -193,7 +202,10 @@ router.post('/login/options', limitSecurityRequests, limitCeremonyStarts, async 
         if (!authenticationConfig.localAuthEnabled) {
             return res.status(403).json({ error: 'Local sign-in is disabled. Use single sign-on.' });
         }
-        if (!enforceLimiter(res, passwordIpLimiter, signInIpKey(req))) return;
+        if (!enforceLimiter(res, passwordIpLimiter, signInIpKey(req))) {
+            auditPasswordless(authAudit.contextFromRequest(req), { outcome: 'failure', reason: 'rate_limited' });
+            return;
+        }
         const options = await passkeyService.authenticationOptions({ userVerification: 'required' });
         // Each sign-in attempt starts in a fresh session; an identifier that
         // existed before the attempt never carries the challenge.
@@ -209,30 +221,43 @@ router.post('/login/options', limitSecurityRequests, limitCeremonyStarts, async 
 
 router.post('/login/verify', limitSecurityRequests, async (req, res) => {
     const ipKey = signInIpKey(req);
+    // Capture the context now: sign-in regenerates the session.
+    const context = authAudit.contextFromRequest(req);
+    let user = null;
+    const audit = entry => auditPasswordless(context, { user, ...entry });
     const reject = () => {
         passwordIpLimiter.recordFailure(ipKey);
+        audit({ outcome: 'failure', reason: 'invalid_passkey' });
         res.status(401).json({ error: 'The passkey could not be verified.' });
     };
 
     try {
         if (!authenticationConfig.localAuthEnabled) {
+            audit({ outcome: 'failure', reason: 'local_sign_in_disabled' });
             return res.status(403).json({ error: 'Local sign-in is disabled. Use single sign-on.' });
         }
-        if (!enforceLimiter(res, passwordIpLimiter, ipKey)) return;
+        if (!enforceLimiter(res, passwordIpLimiter, ipKey)) {
+            audit({ outcome: 'failure', reason: 'rate_limited' });
+            return;
+        }
 
         const challengeId = req.session?.passkeySignInChallengeId;
         if (req.session) delete req.session.passkeySignInChallengeId;
         const pending = passkeyService.consumeChallenge(challengeId, SIGN_IN_PURPOSE);
-        if (!pending) return res.status(400).json({ error: 'The passkey request expired. Try again.' });
+        if (!pending) {
+            audit({ outcome: 'failure', reason: 'passkey_request_expired' });
+            return res.status(400).json({ error: 'The passkey request expired. Try again.' });
+        }
 
         const response = passkeyService.parseCredentialResponse(req.body.response, 'authentication');
         if (!response) return reject();
-        const user = await db.users.getByPasskeyCredentialId(response.id);
+        const owner = await db.users.getByPasskeyCredentialId(response.id);
         // The user handle returned by a discoverable credential must name the
         // same account that owns the credential.
-        if (!user?.passwordHash || !user.webauthnUserId || response.response.userHandle !== user.webauthnUserId) {
+        if (!owner?.passwordHash || !owner.webauthnUserId || response.response.userHandle !== owner.webauthnUserId) {
             return reject();
         }
+        user = owner;
 
         const valid = await db.users.usePasskey(
             user.id,
@@ -250,8 +275,10 @@ router.post('/login/verify', limitSecurityRequests, async (req, res) => {
         });
         const token = auth.generateToken(user);
         auth.setAuthCookie(req, res, token);
+        audit({ outcome: 'success' });
         res.json({ user: db.users.toPublic(user) });
     } catch (error) {
+        audit({ outcome: 'failure', reason: 'server_error' });
         respondError(res, error, 'Passkey sign-in failed.');
     }
 });
