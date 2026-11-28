@@ -11,6 +11,7 @@ class SettingsPage {
         this.visibilityGeneration = 0;
         this.syncStatusRequest = null;
         this.diagnosticsPanel = new DiagnosticsPanel();
+        this.authLogPanel = new AuthLogPanel();
         this.subtitlePreferences = SubtitlePreferences.normalizePreferences(app.currentUser?.subtitlePreferences);
 
         this.init();
@@ -885,9 +886,17 @@ class SettingsPage {
         }
     }
 
-    openResetTwoFactorModal(userId) {
+    async openResetTwoFactorModal(userId) {
         const user = this.users.find(candidate => candidate.id === userId);
         if (!user?.twoFactorEnabled) return;
+
+        // Offer the administrator's passkey only where it can be verified: a
+        // passkey registered for APP_ORIGIN fails from another host or port.
+        const currentUser = this.app.currentUser || {};
+        const passkeyAvailability = currentUser.passkeyCount > 0
+            ? await API.passkeys.list().catch(() => null)
+            : null;
+        const passkeyUsable = currentUser.passkeyCount > 0 && NodeCastPasskeys.usable(passkeyAvailability);
 
         let overlay = document.getElementById('reset-two-factor-modal');
         if (!overlay) {
@@ -897,13 +906,12 @@ class SettingsPage {
             document.body.appendChild(overlay);
         }
 
-        const currentUser = this.app.currentUser || {};
         const factorFields = currentUser.twoFactorEnabled
             ? NodeCastVerificationFields.html(NodeCastVerificationFields.methodsFor({
                 passkeyCount: currentUser.passkeyCount || 0,
                 totpEnabled: currentUser.totpEnabled,
                 secondFactorEnabled: currentUser.twoFactorEnabled
-            }), { prefix: 'reset-two-factor', groupClass: 'modal-form-group' })
+            }, { passkeyUsable }), { prefix: 'reset-two-factor', groupClass: 'modal-form-group' })
             : '';
 
         overlay.innerHTML = `
@@ -1106,20 +1114,29 @@ class SettingsPage {
             tab.setAttribute('aria-hidden', String(!visible));
         });
 
-        const usersTab = document.getElementById('users-tab');
-        if (usersTab) usersTab.style.display = !viewer && this.app.currentUser?.role === 'admin'
-            ? 'block'
-            : 'none';
+        const isAdmin = !viewer && this.app.currentUser?.role === 'admin';
+        for (const id of ['users-tab', 'logs-tab']) {
+            const tab = document.getElementById(id);
+            if (tab) tab.style.display = isAdmin ? 'block' : 'none';
+        }
     }
 
     switchTab(tabName) {
         if (this.isViewer() && tabName !== 'preferences') tabName = 'preferences';
         this.diagnosticsPanel.hide();
+        this.authLogPanel.hide();
         this.tabs.forEach(t => t.classList.toggle('active', t.dataset.tab === tabName));
         this.tabContents.forEach(c => c.classList.toggle('active', c.id === `tab-${tabName}`));
+        // Keep the active tab visible when the tab row is wider than the screen.
+        [...this.tabs].find(t => t.dataset.tab === tabName)
+            ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
 
         if (tabName === 'diagnostics' && this.isVisible) {
             this.diagnosticsPanel.show();
+        }
+
+        if (tabName === 'logs' && this.isVisible) {
+            this.authLogPanel.show();
         }
 
         // Load content browser when switching to that tab
@@ -1163,6 +1180,9 @@ class SettingsPage {
 
         if (document.getElementById('tab-diagnostics')?.classList.contains('active')) {
             this.diagnosticsPanel.show();
+        }
+        if (document.getElementById('tab-logs')?.classList.contains('active')) {
+            this.authLogPanel.show();
         }
 
         // Load sources when page is shown
@@ -1297,6 +1317,7 @@ class SettingsPage {
         this.visibilityGeneration += 1;
         this.cancelSyncStatusRequest();
         this.diagnosticsPanel.hide();
+        this.authLogPanel.hide();
     }
 }
 

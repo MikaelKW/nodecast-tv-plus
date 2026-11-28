@@ -80,7 +80,7 @@ router.put('/:id', auth.requireAuth, auth.requireAdmin, async (req, res) => {
                 return { changed: false, result: { status: 400, error: 'Cannot remove last admin user' } };
             }
             if (username) user.username = username;
-            if (passwordHash) user.passwordHash = passwordHash;
+            if (passwordHash) db.userSecurity.replacePasswordHash(user, passwordHash);
             if (role) user.role = role;
             return { result: { id: user.id, username: user.username, role: user.role, createdAt: user.createdAt } };
         });

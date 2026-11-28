@@ -80,8 +80,21 @@ test('passkeys can be added, used for sign-in and removed', async ({ page }) => 
     await expect(page).toHaveURL(/\/nodecast\/(?:#.*)?$/);
     await expect.poll(() => page.evaluate(() => window.app?.currentUser?.username)).toBe('passkey-admin');
 
-    // The passkey as second factor after the password.
+    // From an address other than APP_ORIGIN the passkey cannot be verified, so
+    // the second-factor step must not offer it, let alone default to it.
     await signOut(page);
+    const { port } = new URL(page.url());
+    await page.goto(`http://127.0.0.1:${port}/nodecast/login.html`);
+    await page.locator('#username').fill('passkey-admin');
+    await page.locator('#password').fill(password);
+    await page.getByRole('button', { name: 'Sign In', exact: true }).click();
+    await expect(page.locator('#two-factor-form')).toBeVisible();
+    await expect(page.locator('#two-factor-code-panel')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Use your passkey' })).toHaveCount(0);
+    await expect(page.locator('#two-factor-alternatives')).not.toContainText('passkey');
+
+    // The passkey as second factor after the password, at APP_ORIGIN.
+    await page.goto('login.html');
     await page.locator('#username').fill('passkey-admin');
     await page.locator('#password').fill(password);
     await page.getByRole('button', { name: 'Sign In', exact: true }).click();
@@ -91,6 +104,24 @@ test('passkeys can be added, used for sign-in and removed', async ({ page }) => 
     await page.getByRole('button', { name: 'Use your passkey' }).click();
     await expect(page).toHaveURL(/\/nodecast\/(?:#.*)?$/);
     await expect.poll(() => page.evaluate(() => window.app?.currentUser?.passkeyCount)).toBe(1);
+
+    // The administrator's Reset 2FA verification offers the passkey only where
+    // the server reports it usable for this page's origin.
+    const resetMethods = async passkeyOrigin => page.evaluate(async origin => {
+        const settings = window.app.pages.settings;
+        const realList = API.passkeys.list;
+        if (origin) API.passkeys.list = async () => ({ ...await realList(), origin });
+        settings.users = [{ id: 999, username: 'reset-target', twoFactorEnabled: true }];
+        try {
+            await settings.openResetTwoFactorModal(999);
+            return [...document.querySelectorAll('#reset-two-factor-factor-type option')].map(option => option.value);
+        } finally {
+            API.passkeys.list = realList;
+            document.querySelector('#reset-two-factor-modal [data-close]')?.click();
+        }
+    }, passkeyOrigin);
+    expect(await resetMethods(null)).toEqual(['passkey', 'recovery']);
+    expect(await resetMethods('https://other.example')).toEqual(['recovery']);
 
     // Rename, then remove the last factor with the passkey as verification.
     await openAccountSecurity(page);

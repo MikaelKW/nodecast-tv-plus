@@ -2,6 +2,7 @@ const fs = require('fs/promises');
 const path = require('path');
 const { constants, existsSync, mkdirSync } = require('fs');
 const { normalizePreferences } = require('../public/js/components/SubtitlePreferences');
+const { normalizeRetentionSettings: normalizeAuthLogSettings } = require('./services/authAudit');
 
 // Ensure data directory exists (sync is fine for startup)
 const dataDir = process.env.NODECAST_DATA_DIR
@@ -101,6 +102,9 @@ function getDefaultSettings() {
     upscaleEnabled: false,
     upscaleMethod: 'hardware',    // hardware | software
     upscaleTarget: '1080p',       // 1080p | 4k | 720p
+    // Authentication audit log retention
+    authLogRetentionDays: 90,     // 1-3650
+    authLogMaxEntries: 50000,     // 1000-1000000
     navigation: getDefaultNavigationSettings()
   };
 }
@@ -453,11 +457,26 @@ const settings = {
     return currentSettings;
   },
 
+  /**
+   * Like get(), but rejects when db.json exists and cannot be read or parsed
+   * instead of falling back to defaults. Use it before destructive actions
+   * that depend on a saved setting, such as pruning by retention.
+   */
+  async getStrict() {
+    const db = await readDbForMutation();
+    return { ...getDefaultSettings(), ...db.settings };
+  },
+
   async update(newSettings) {
     return mutateDb(db => {
       const updates = { ...newSettings };
       if (Object.prototype.hasOwnProperty.call(updates, 'automaticUpdateChecks')) {
         updates.automaticUpdateChecks = updates.automaticUpdateChecks === true;
+      }
+      for (const key of ['authLogRetentionDays', 'authLogMaxEntries']) {
+        if (Object.prototype.hasOwnProperty.call(updates, key)) {
+          updates[key] = normalizeAuthLogSettings({ ...db.settings, ...updates })[key];
+        }
       }
       if (Object.prototype.hasOwnProperty.call(updates, 'navigation')) {
         updates.navigation = normalizeNavigationSettings({
@@ -570,6 +589,16 @@ function advanceAuthEpoch(user) {
 
 function authEpoch(user) {
   return Number(user?.authEpoch) || 0;
+}
+
+// Re-entering the password authorizes pending steps such as adding a passkey,
+// enrolling an authenticator app or a protected change. Replacing the
+// password voids those steps, so someone who only knew the previous password
+// cannot complete them. Signed-in sessions are not affected.
+function replacePasswordHash(user, passwordHash) {
+  if (user.passwordHash === passwordHash) return;
+  user.passwordHash = passwordHash;
+  advanceAuthEpoch(user);
 }
 
 // Protected account changes pass the epoch of the security state they
@@ -722,11 +751,13 @@ const users = {
         }
       }
 
+      const { passwordHash, ...otherUpdates } = updates;
       db.users[userIndex] = {
         ...db.users[userIndex],
-        ...updates,
+        ...otherUpdates,
         updatedAt: new Date().toISOString()
       };
+      if (Object.hasOwn(updates, 'passwordHash')) replacePasswordHash(db.users[userIndex], passwordHash);
       return { result: toPublicUser(db.users[userIndex]) };
     });
   },
@@ -828,6 +859,9 @@ const users = {
       requireVerifiedAuthEpoch(user, expectedAuthEpoch);
       if (!hasSecondFactor(user)) return { changed: false, result: false };
       user.recoveryCodes = { hashes: [...recoveryCodeHashes], createdAt: new Date().toISOString() };
+      // The previous codes are revoked, so steps that one of them authorized
+      // must not complete.
+      advanceAuthEpoch(user);
       return { result: true };
     });
   },
@@ -996,6 +1030,7 @@ module.exports = {
     hasSecondFactor,
     hasTotpFactor,
     recoveryCodeHashes,
+    replacePasswordHash,
     userPasskeys
   }
 };

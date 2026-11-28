@@ -7,6 +7,7 @@ const recoveryCodes = require('../services/recoveryCodes');
 const passkeyService = require('../services/passkeyService');
 const twoFactorAuth = require('../services/twoFactorAuth');
 const { twoFactorLimiter } = require('../services/authRateLimiter');
+const authAudit = require('../services/authAudit');
 const {
     REAUTH_PASSKEY_PURPOSE,
     createSecurityRequestLimiter,
@@ -72,20 +73,61 @@ router.post('/passkey-options', limitSecurityRequests, async (req, res) => {
 });
 
 router.post('/verify', limitSecurityRequests, async (req, res) => {
+    let challenge = null;
+    let user = null;
+    const credentialType = req.body?.credentialType || 'totp';
+    const secondFactor = credentialType === 'recovery' ? 'recovery_code'
+        : credentialType === 'passkey' ? 'passkey' : 'totp';
+    // Capture the context now: clearing the challenge regenerates the session.
+    const context = authAudit.contextFromRequest(req);
+    const audit = (entry) => {
+        const firstFactor = challenge?.firstFactor === 'sso' ? 'sso' : 'password';
+        authAudit.record({
+            event: 'sign_in',
+            method: challenge ? `${firstFactor}+${secondFactor}` : null,
+            flowId: challenge?.flowId || null,
+            verifiedChallenge: Boolean(challenge?.challengeId),
+            challengeKey: challenge?.challengeId || null,
+            context,
+            ...entry
+        });
+    };
+
+    // getChallenge() deletes an expired challenge, so keep its non-secret
+    // metadata to attribute the failure to the account and sign-in flow.
+    const stored = req.session?.twoFactorChallenge;
+    const storedMetadata = stored && typeof stored === 'object'
+        ? { userId: stored.userId, firstFactor: stored.firstFactor, flowId: stored.flowId, challengeId: stored.challengeId }
+        : null;
+
     try {
-        const challenge = twoFactorAuth.getChallenge(req);
-        if (!challenge) return res.status(401).json({ error: 'The two-factor challenge has expired. Sign in again.' });
+        challenge = twoFactorAuth.getChallenge(req);
+        if (!challenge) {
+            let expiredUser = null;
+            if (storedMetadata) {
+                challenge = storedMetadata;
+                expiredUser = await db.users.getById(storedMetadata.userId).catch(() => null)
+                    || (Number.isSafeInteger(Number(storedMetadata.userId)) ? { id: storedMetadata.userId } : null);
+            }
+            audit({ outcome: 'failure', reason: 'mfa_challenge_expired', user: expiredUser });
+            return res.status(401).json({ error: 'The two-factor challenge has expired. Sign in again.' });
+        }
 
         const key = `login:${challenge.userId}:${challenge.challengeId}`;
-        if (!enforceLimiter(res, twoFactorLimiter, key)) return;
+        if (!enforceLimiter(res, twoFactorLimiter, key)) {
+            const blockedUser = await db.users.getById(challenge.userId).catch(() => null);
+            audit({ outcome: 'failure', reason: 'mfa_rate_limited', user: blockedUser || { id: challenge.userId } });
+            return;
+        }
 
-        const user = await db.users.getById(challenge.userId);
+        user = await db.users.getById(challenge.userId);
         if (!twoFactorAuth.challengeMatchesUser(challenge, user)) {
+            audit({ outcome: 'failure', reason: 'mfa_challenge_invalid', user: user || { id: challenge.userId } });
             await twoFactorAuth.clearChallenge(req);
             return res.status(401).json({ error: 'The two-factor challenge is no longer valid.' });
         }
 
-        const type = req.body.credentialType || 'totp';
+        const type = credentialType;
         let valid = false;
         if (twoFactorAuth.availableMethods(user).includes(type)) {
             const challengeId = type === 'passkey' ? challenge.passkeyChallengeId : null;
@@ -98,6 +140,9 @@ router.post('/verify', limitSecurityRequests, async (req, res) => {
             });
         }
         if (!valid) {
+            const reason = secondFactor === 'recovery_code' ? 'invalid_recovery_code'
+                : secondFactor === 'passkey' ? 'invalid_passkey' : 'invalid_mfa_code';
+            audit({ outcome: 'failure', reason, user });
             const state = twoFactorLimiter.recordFailure(key);
             if (!state.allowed) await twoFactorAuth.clearChallenge(req);
             return res.status(401).json({
@@ -109,8 +154,10 @@ router.post('/verify', limitSecurityRequests, async (req, res) => {
         await twoFactorAuth.clearChallenge(req);
         const token = auth.generateToken(user);
         auth.setAuthCookie(req, res, token);
+        audit({ outcome: 'success', user });
         res.json({ user: db.users.toPublic(user) });
     } catch (error) {
+        audit({ outcome: 'failure', reason: 'server_error', user });
         respondError(res, error, 'Two-factor verification failed.');
     }
 });
