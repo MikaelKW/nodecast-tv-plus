@@ -14,7 +14,7 @@ const pageNames = ['home', 'live', 'guide', 'movies', 'series', 'settings', 'acc
 // Pages with a navigation item, plus the separate movie/series player.
 const startPages = ['live', 'guide', 'movies', 'series', 'settings', 'watch'];
 
-async function openBrandHarness(page, harnessPath, startPage, { landingPage = 'home', mfaPending = false } = {}) {
+async function openBrandHarness(page, harnessPath, startPage, { landingPage = 'home', mfaPending = false, autoPlay = false, reload = false } = {}) {
     await page.route('**/api/startup', route => route.fulfill({ json: { state: 'ready' } }));
     await page.route(`**${harnessPath}`, route => route.fulfill({
         contentType: 'text/html',
@@ -29,12 +29,13 @@ async function openBrandHarness(page, harnessPath, startPage, { landingPage = 'h
     // Start from a fresh document even when only the hash differs.
     await page.goto('about:blank');
     await page.goto(`${harnessPath}#${startPage}`);
+    if (reload) await page.reload();
     await page.addStyleTag({ path: path.join(root, 'public/css/main.css') });
     for (const file of ['basePath.js', 'startup.js', 'pages/WatchPage.js', 'pages/MfaOnboarding.js', 'app.js']) {
         await page.addScriptTag({ path: path.join(root, 'public/js', file) });
     }
-    await page.evaluate(async ({ pageNames, landingPage, mfaPending }) => {
-        window.brandTest = { events: [], stops: 0, nextEpisodeCancels: 0, mfaPromptsCompleted: 0 };
+    await page.evaluate(async ({ pageNames, landingPage, mfaPending, autoPlay }) => {
+        window.brandTest = { events: [], stops: 0, nextEpisodeCancels: 0, mfaPromptsCompleted: 0, startupPlays: 0 };
         window.NodeCastOnboarding = {
             isMfaPending: () => mfaPending,
             completeMfaPrompt: () => brandTest.mfaPromptsCompleted++
@@ -45,6 +46,7 @@ async function openBrandHarness(page, harnessPath, startPage, { landingPage = 'h
             hide: () => brandTest.events.push(`hide:${name}`)
         });
         const pages = Object.fromEntries(pageNames.map(name => [name, recorder(name)]));
+        pages.live.ensureReady = async () => {};
         // The player keeps the real WatchPage.hide(); stopping playback is
         // recorded so the test can compare it with the Home tab.
         pages.watch = Object.assign(Object.create(WatchPage.prototype), {
@@ -74,9 +76,13 @@ async function openBrandHarness(page, harnessPath, startPage, { landingPage = 'h
             initializeComponents() {},
             currentPage: 'home',
             navigationSettings: { ...App.prototype.getDefaultNavigationSettings(), landingPage },
-            liveTvSettings: App.prototype.getDefaultLiveTvSettings(),
+            liveTvSettings: { ...App.prototype.getDefaultLiveTvSettings(), autoPlayOnStartup: autoPlay },
             pages,
-            channelList: { toggleAllGroups() {}, clearProgramInfoCache() {} },
+            channelList: {
+                toggleAllGroups() {},
+                clearProgramInfoCache() {},
+                playStartupChannel: async () => { brandTest.startupPlays++; }
+            },
             epgGuide: { fetchNowPlaying: async () => {}, startBackgroundRefresh() {} }
         });
         window.app = app;
@@ -89,8 +95,8 @@ async function openBrandHarness(page, harnessPath, startPage, { landingPage = 'h
         document.addEventListener('click', event => {
             if (event.target.closest('#navbar-brand')) window.brandClickHandled = event.defaultPrevented;
         });
-    }, { pageNames, landingPage, mfaPending });
-    await expect(page.locator(`#page-${startPage}`)).toHaveClass(/active/);
+    }, { pageNames, landingPage, mfaPending, autoPlay });
+    await expect(page.locator(`#page-${autoPlay && (reload || startPage === 'live') ? 'live' : startPage}`)).toHaveClass(/active/);
 }
 
 async function expectHome(page, harnessPath) {
@@ -157,6 +163,19 @@ function registerBrandHomeChecks({ harnessPath = '/brand-home-harness', mobile =
         expect(await page.evaluate(() => window.brandClickHandled)).toBe(true);
     });
 
+    test('Home opened in a new document stays on Home with startup playback enabled', async ({ page }) => {
+        // A modified or middle click on the brand opens a new document at #home.
+        await openBrandHarness(page, harnessPath, 'home', { autoPlay: true });
+        await expectHome(page, harnessPath);
+        expect(await page.evaluate(() => brandTest.startupPlays)).toBe(0);
+    });
+
+    test('a reload still starts Live TV playback when it is enabled', async ({ page }) => {
+        await openBrandHarness(page, harnessPath, 'home', { autoPlay: true, reload: true });
+        expect(new URL(page.url()).hash).toBe('#live');
+        expect(await page.evaluate(() => brandTest.startupPlays)).toBe(1);
+    });
+
     test('the brand does not leave the pending first-run MFA prompt', async ({ page }) => {
         await openBrandHarness(page, harnessPath, 'mfa-onboarding', { mfaPending: true });
         const brand = page.locator('#navbar-brand');
@@ -201,7 +220,8 @@ function registerBrandHomeChecks({ harnessPath = '/brand-home-harness', mobile =
             events: ['hide:watch', 'show:home'],
             stops: 0,
             nextEpisodeCancels: 1,
-            mfaPromptsCompleted: 0
+            mfaPromptsCompleted: 0,
+            startupPlays: 0
         });
     });
 

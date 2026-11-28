@@ -204,7 +204,14 @@ class App {
         const hash = window.location.hash.slice(1); // Remove #
         const mfaOnboardingPending = NodeCastOnboarding.isMfaPending();
         const requestedPage = hash && this.pages[hash] ? hash : this.navigationSettings.landingPage;
-        const autoPlayOnStartup = !mfaOnboardingPending && this.liveTvSettings.autoPlayOnStartup;
+        // Startup playback runs when the app is opened or reloaded. A new
+        // document opened at another page, such as the brand's #home link in
+        // a new tab, keeps that page instead.
+        const navigationType = performance.getEntriesByType?.('navigation')[0]?.type;
+        const opensOtherPage = navigationType === 'navigate'
+            && hash && this.pages[hash] && !['live', 'mfa-onboarding'].includes(hash);
+        const autoPlayOnStartup = !mfaOnboardingPending && !opensOtherPage
+            && this.liveTvSettings.autoPlayOnStartup;
         const initialPage = mfaOnboardingPending
             ? 'mfa-onboarding'
             : (autoPlayOnStartup
