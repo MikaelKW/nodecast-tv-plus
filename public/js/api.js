@@ -36,6 +36,7 @@ const API = {
         }
 
         if (!response.ok) {
+            if (typeof NodeCastStartup !== 'undefined' && NodeCastStartup.handleUnavailable(response, result)) throw new Error('Server is starting. Please wait.');
             // If unauthorized, redirect to login
             if (response.status === 401 && redirectOnUnauthorized) {
                 localStorage.removeItem('authToken');
@@ -59,6 +60,7 @@ const API = {
         delete: (id) => API.request('DELETE', `/sources/${id}`),
         toggle: (id) => API.request('POST', `/sources/${id}/toggle`),
         test: (id) => API.request('POST', `/sources/${id}/test`),
+        getAccount: (id, { refresh = false } = {}) => API.request('GET', `/sources/${id}/account${refresh ? '?refresh=1' : ''}`),
         sync: (id) => API.request('POST', `/sources/${id}/sync`), // Manual sync
         getStatus: () => API.request('GET', '/sources/status'), // Get all statuses
         estimate: (id) => API.request('GET', `/sources/${id}/estimate`), // Estimate M3U size
@@ -199,6 +201,18 @@ const API = {
     diagnostics: {
         getSummary: () => API.request('GET', '/diagnostics/summary'),
         getSupportPreview: () => API.request('GET', '/diagnostics/support-preview')
+    },
+
+    // Authentication audit log (admin only)
+    authLog: {
+        list: (filters = {}) => {
+            const params = new URLSearchParams();
+            for (const [key, value] of Object.entries(filters)) {
+                if (value !== undefined && value !== null && value !== '') params.set(key, String(value));
+            }
+            const query = params.toString();
+            return API.request('GET', `/auth-log${query ? `?${query}` : ''}`);
+        }
     },
 
     // Users (admin only)
