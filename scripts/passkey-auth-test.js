@@ -487,6 +487,56 @@ async function run() {
         const fallbackRecoveryCodes = fallbackRegistered.payload.recoveryCodes;
         sensitiveValues.push(...fallbackRecoveryCodes);
 
+        // An administrator's password change voids sign-ins and passkey
+        // registrations that were started with the previous password.
+        let resetPassword = crypto.randomBytes(24).toString('base64url');
+        sensitiveValues.push(resetPassword);
+        const passwordResetViewer = await request('/api/auth/users', {
+            method: 'POST',
+            jar: adminJar,
+            body: { username: 'ResetViewer', password: resetPassword, passwordConfirmation: resetPassword, role: 'viewer' }
+        });
+        assert.equal(passwordResetViewer.status, 201);
+        const passwordResetJar = new CookieJar();
+        await request('/api/auth/login', {
+            method: 'POST', jar: passwordResetJar, body: { username: 'ResetViewer', password: resetPassword }
+        });
+        const passwordResetKey = new SoftwareAuthenticator({ ...rp, synced: true });
+        assert.equal((await registerPasskey(passwordResetJar, passwordResetKey, { password: resetPassword }, 'Phone')).status, 201);
+        async function changeResetPassword() {
+            resetPassword = crypto.randomBytes(24).toString('base64url');
+            sensitiveValues.push(resetPassword);
+            const changed = await request(`/api/auth/users/${passwordResetViewer.payload.id}`, {
+                method: 'PUT', jar: adminJar, body: { password: resetPassword }
+            });
+            assert.equal(changed.status, 200);
+        }
+
+        const staleSignIn = await beginPasswordLogin('ResetViewer', resetPassword);
+        const staleSignInOptions = await request('/api/auth/2fa/passkey-options', {
+            method: 'POST', jar: staleSignIn.jar, body: {}
+        });
+        assert.equal(staleSignInOptions.status, 200);
+        await changeResetPassword();
+        const staleSecondFactor = await request('/api/auth/2fa/verify', {
+            method: 'POST',
+            jar: staleSignIn.jar,
+            body: { credentialType: 'passkey', credential: passwordResetKey.assert(staleSignInOptions.payload.options) }
+        });
+        assert.equal(staleSecondFactor.status, 401, 'A sign-in started with the old password must not complete.');
+        assert.equal(staleSecondFactor.jar.hasPrefix('nodecast_auth_'), false);
+
+        const staleRegistration = await registrationOptions(passwordResetJar, {
+            password: resetPassword, ...await passkeyFactor(passwordResetJar, passwordResetKey)
+        });
+        await changeResetPassword();
+        const lateKey = new SoftwareAuthenticator({ ...rp, synced: true });
+        const lateRegistration = await request('/api/auth/passkeys/registration/verify', {
+            method: 'POST', jar: passwordResetJar, body: { response: lateKey.register(staleRegistration.options), name: 'Late' }
+        });
+        assert.equal(lateRegistration.status, 409, 'A registration authorized by the old password must not complete.');
+        assert.equal((await request('/api/auth/passkeys', { jar: passwordResetJar })).payload.passkeys.length, 1);
+
         // Removing the last passkey leaves TOTP enabled when it is configured.
         const totpViewerPassword = crypto.randomBytes(24).toString('base64url');
         sensitiveValues.push(totpViewerPassword);

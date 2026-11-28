@@ -232,6 +232,77 @@ async function run() {
         assert.equal(reset.status, 200, JSON.stringify(reset.payload));
         assert.equal(db.userSecurity.hasSecondFactor(await current(viewer)), false);
 
+        // Replacing the password, as an administrator can, voids every step
+        // that the previous password authorized: pending ones and ones that
+        // are about to be saved.
+        async function replacePassword(user) {
+            user.password = crypto.randomBytes(24).toString('base64url');
+            await db.users.update(user.id, { passwordHash: await auth.hashPassword(user.password) });
+        }
+
+        const resetUser = await createLocalUser('PasswordReset', 'viewer');
+        const resetKey = new SoftwareAuthenticator({ rpId: 'localhost', origin: ORIGIN, synced: true });
+        const pendingRegistration = await request(resetUser, '/api/auth/passkeys/registration/options', {
+            body: { password: resetUser.password }
+        });
+        assert.equal(pendingRegistration.status, 200, JSON.stringify(pendingRegistration.payload));
+        await replacePassword(resetUser);
+        const registrationAfterReset = await request(resetUser, '/api/auth/passkeys/registration/verify', {
+            body: { response: resetKey.register(pendingRegistration.payload.options), name: 'Late' }
+        });
+        assert.equal(registrationAfterReset.status, 409, 'A passkey registration authorized by the old password must fail.');
+        assert.equal(db.userSecurity.hasSecondFactor(await current(resetUser)), false);
+
+        beforeNextWrite('ensureWebauthnUserId', () => replacePassword(resetUser));
+        const previousPassword = resetUser.password;
+        const optionsDuringReset = await request(resetUser, '/api/auth/passkeys/registration/options', {
+            body: { password: previousPassword }
+        });
+        assert.equal(optionsDuringReset.status, 409, 'Registration must not start after the verified password was replaced.');
+
+        const pendingEnrollment = await request(resetUser, '/api/auth/2fa/enroll', { body: { password: resetUser.password } });
+        assert.equal(pendingEnrollment.status, 200, JSON.stringify(pendingEnrollment.payload));
+        await replacePassword(resetUser);
+        const confirmationAfterReset = await request(resetUser, '/api/auth/2fa/confirm', {
+            body: { code: totp(pendingEnrollment.payload.manualSecret) }
+        });
+        assert.equal(confirmationAfterReset.status, 409, 'An enrollment authorized by the old password must fail.');
+        assert.equal(db.userSecurity.hasTotpFactor(await current(resetUser)), false);
+
+        beforeNextWrite('setTotpPending', () => replacePassword(resetUser));
+        const enrollmentDuringReset = await request(resetUser, '/api/auth/2fa/enroll', { body: { password: resetUser.password } });
+        assert.equal(enrollmentDuringReset.status, 409);
+        assert.equal((await current(resetUser)).totpPending, undefined);
+
+        // With the new password, the same steps succeed.
+        const resetUserKey = await addPasskey(resetUser);
+
+        // Protected changes and passkey re-authentication challenges of an
+        // account with a second factor.
+        factor = await passkeyFactor(resetUser, resetUserKey);
+        beforeNextWrite('replaceRecoveryCodes', () => replacePassword(resetUser));
+        assert.equal((await request(resetUser, '/api/auth/2fa/recovery-codes', {
+            body: { password: resetUser.password, ...factor }
+        })).status, 409);
+        factor = await passkeyFactor(resetUser, resetUserKey);
+        beforeNextWrite('removePasskey', () => replacePassword(resetUser));
+        assert.equal((await request(resetUser, `/api/auth/passkeys/${resetUserKey.id}`, {
+            method: 'DELETE', body: { password: resetUser.password, ...factor }
+        })).status, 409);
+        assert.equal(db.userSecurity.userPasskeys(await current(resetUser)).length, 1, 'The passkey must remain.');
+        factor = await passkeyFactor(resetUser, resetUserKey);
+        await replacePassword(resetUser);
+        assert.equal((await request(resetUser, '/api/auth/2fa/recovery-codes', {
+            body: { password: resetUser.password, ...factor }
+        })).status, 401, 'A passkey challenge issued before the password change must not verify.');
+
+        // Other account edits leave pending steps valid.
+        const epochBefore = db.userSecurity.authEpoch(await current(resetUser));
+        await db.users.update(resetUser.id, { username: 'PasswordResetRenamed', role: 'viewer' });
+        const unchangedHash = (await current(resetUser)).passwordHash;
+        await db.users.update(resetUser.id, { passwordHash: unchangedHash });
+        assert.equal(db.userSecurity.authEpoch(await current(resetUser)), epochBefore);
+
         // Every protected write refuses a call without a verified state.
         await assert.rejects(db.users.disableTotp(owner.id), TypeError);
         await assert.rejects(db.users.removePasskey(owner.id, passkeyB.id), TypeError);

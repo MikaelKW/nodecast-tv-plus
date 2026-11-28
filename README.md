@@ -493,7 +493,7 @@ Passkeys are tied to that host name. They cannot be used through an IP address o
 
 Keep both `/app/data` and `TOTP_ENCRYPTION_KEY` in the deployment backup. Passkeys and recovery codes are stored in `/app/data`; recovery codes created before passkey support continue to work, but still need the same `TOTP_ENCRYPTION_KEY`.
 
-An administrator can reset another account's second factors under **Settings > Users**. The reset removes its authenticator app, all passkeys, and all recovery codes, and cancels pending sign-ins for that account.
+An administrator can reset another account's second factors under **Settings > Users**. The reset removes its authenticator app, all passkeys, and all recovery codes, and cancels pending sign-ins for that account. Changing an account's password also cancels its pending sign-ins and any passkey registration or authenticator-app enrollment that was started with the previous password; signed-in sessions are not affected.
 
 SSO accounts use the identity provider's authentication and MFA policy.
 

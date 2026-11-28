@@ -591,6 +591,16 @@ function authEpoch(user) {
   return Number(user?.authEpoch) || 0;
 }
 
+// Re-entering the password authorizes pending steps such as adding a passkey,
+// enrolling an authenticator app or a protected change. Replacing the
+// password voids those steps, so someone who only knew the previous password
+// cannot complete them. Signed-in sessions are not affected.
+function replacePasswordHash(user, passwordHash) {
+  if (user.passwordHash === passwordHash) return;
+  user.passwordHash = passwordHash;
+  advanceAuthEpoch(user);
+}
+
 // Protected account changes pass the epoch of the security state they
 // verified. The check runs inside the queued mutation, so a factor that is
 // added, removed or reset after verification voids the change instead of
@@ -735,11 +745,13 @@ const users = {
         }
       }
 
+      const { passwordHash, ...otherUpdates } = updates;
       db.users[userIndex] = {
         ...db.users[userIndex],
-        ...updates,
+        ...otherUpdates,
         updatedAt: new Date().toISOString()
       };
+      if (Object.hasOwn(updates, 'passwordHash')) replacePasswordHash(db.users[userIndex], passwordHash);
       return { result: toPublicUser(db.users[userIndex]) };
     });
   },
@@ -1000,6 +1012,7 @@ module.exports = {
     hasSecondFactor,
     hasTotpFactor,
     recoveryCodeHashes,
+    replacePasswordHash,
     userPasskeys
   }
 };
