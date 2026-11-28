@@ -223,6 +223,66 @@ test('a past programme plays from the provider archive and can be sought', async
     await page.unroute('**/api/probe?**');
     expect(await page.evaluate(() => document.querySelector('#watch-video').paused)).toBe(false);
 
+    // Holds selected requests to an endpoint until released, counting all.
+    const holdRequests = async (pattern, heldNumbers) => {
+        const state = { count: 0, releases: {} };
+        await page.route(pattern, async route => {
+            state.count += 1;
+            const number = state.count;
+            if (heldNumbers.includes(number)) {
+                await new Promise(resolve => { state.releases[number] = resolve; });
+            }
+            await route.continue();
+        });
+        return state;
+    };
+    const watchState = () => page.evaluate(() => ({
+        time: window.app.pages.watch.getCurrentPlaybackTime(),
+        paused: document.querySelector('#watch-video').paused
+    }));
+
+    // Pause pressed while the provider prepares a seek is kept.
+    let prepare = await holdRequests('**/api/proxy/xtream/*/catchup/**', [1]);
+    await page.evaluate(() => { void window.app.pages.watch.seekToContentTime(2700); });
+    await expect.poll(() => prepare.count).toBe(1);
+    await page.evaluate(() => window.app.pages.watch.togglePlay());
+    prepare.releases[1]();
+    await expect.poll(async () => (await watchState()).time).toBeGreaterThanOrEqual(2700);
+    await page.waitForTimeout(2000);
+    expect((await watchState()).paused).toBe(true);
+    await page.unroute('**/api/proxy/xtream/*/catchup/**');
+
+    // Play pressed while a paused seek is prepared is kept as well.
+    prepare = await holdRequests('**/api/proxy/xtream/*/catchup/**', [1]);
+    await page.evaluate(() => { void window.app.pages.watch.seekToContentTime(1200); });
+    await expect.poll(() => prepare.count).toBe(1);
+    await page.evaluate(() => window.app.pages.watch.togglePlay());
+    prepare.releases[1]();
+    await expect.poll(async () => (await watchState()).time).toBeGreaterThan(1202);
+    expect((await watchState()).paused).toBe(false);
+    await page.unroute('**/api/proxy/xtream/*/catchup/**');
+
+    // Three overlapping seeks: the latest position wins, even when an older
+    // seek finishes in between and an older answer arrives last but one.
+    const probesHeld = await holdRequests('**/api/probe?**', [1]);
+    prepare = await holdRequests('**/api/proxy/xtream/*/catchup/**', [2, 3]);
+    await page.evaluate(() => { void window.app.pages.watch.seekToContentTime(1500); });
+    await expect.poll(() => probesHeld.count).toBe(1);
+    await page.evaluate(() => { void window.app.pages.watch.seekToContentTime(2100); });
+    await expect.poll(() => prepare.count).toBe(2);
+    probesHeld.releases[1]();
+    await page.waitForTimeout(1000);
+    await page.evaluate(() => { void window.app.pages.watch.seekToContentTime(2700); });
+    await expect.poll(() => prepare.count).toBe(3);
+    prepare.releases[2]();
+    await page.waitForTimeout(1000);
+    prepare.releases[3]();
+    await expect.poll(async () => (await watchState()).time).toBeGreaterThanOrEqual(2700);
+    await page.waitForTimeout(2000);
+    expect((await watchState()).time).toBeGreaterThanOrEqual(2700);
+    await page.unroute('**/api/probe?**');
+    await page.unroute('**/api/proxy/xtream/*/catchup/**');
+
     // The end of the programme is requested just before its stop, which the
     // server accepts, instead of an empty range.
     await page.evaluate(() => window.app.pages.watch.seekToContentTime(3600));

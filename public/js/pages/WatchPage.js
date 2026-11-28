@@ -1599,11 +1599,13 @@ class WatchPage {
     }
 
     async seekToContentTime(requestedTime) {
-        if (!this.video || this.seekChanging) return;
+        if (!this.video) return;
+        // The latest catch-up seek supersedes any earlier one still pending.
         if (this.catchup) {
             await this.seekCatchup(requestedTime);
             return;
         }
+        if (this.seekChanging) return;
 
         const operationPlayId = this._diagnosticPlayId;
         const duration = this.getPlaybackDuration();
@@ -3288,6 +3290,11 @@ class WatchPage {
         // must start before it: the end itself plays the final second.
         const limit = Math.max(0, Math.min((duration || 0) - 1, archivedUntil));
         const target = Math.max(0, Math.min(Number(requestedTime) || 0, limit));
+        // Each seek supersedes earlier ones, also those still waiting for the
+        // provider; only the latest one may replace playback or clear state.
+        const seekGeneration = (this.catchupSeekGeneration || 0) + 1;
+        this.catchupSeekGeneration = seekGeneration;
+        const latestSeek = () => this.catchupSeekGeneration === seekGeneration;
 
         // Positions the current stream already holds are seeked in place.
         const streamStart = this.catchupStreamOffset + this.playbackTimeOffset;
@@ -3295,6 +3302,10 @@ class WatchPage {
         const seekable = this.video.seekable;
         for (let index = 0; seekable && index < seekable.length; index++) {
             if (mediaTarget >= seekable.start(index) && mediaTarget <= seekable.end(index)) {
+                // This replaces any earlier seek still waiting for the provider.
+                this.seekChanging = false;
+                this.pendingSeekProgress = null;
+                this.hideLoading();
                 this.video.currentTime = mediaTarget;
                 return;
             }
@@ -3302,23 +3313,16 @@ class WatchPage {
 
         // Anything else is requested from the provider at the new position.
         // A reload still in flight has paused the element; its intent counts.
-        const shouldResume = this.isPlaybackIntended();
-        this.playingIntent = shouldResume;
-        const selections = {
-            playbackQuality: this.playbackQuality,
-            audioTrackIndex: this.selectedAudioTrackIndex,
-            audioSelectionExplicit: this.audioSelectionExplicit,
-            subtitleStreamIndex: this.selectedSubtitleStreamIndex,
-            subtitleSelectionExplicit: this.subtitleSelectionExplicit,
-            subtitlePreferenceApplied: this.subtitlePreferenceApplied
-        };
-        // Watch live, Back or another selection while the provider answers
-        // supersedes this seek; stop() and every new load advance the ID.
+        this.playingIntent = this.isPlaybackIntended();
+        // Watch live, Back, another selection or a later seek while the
+        // provider answers supersedes this seek; stop() and every new load
+        // advance the ID.
         const operationPlayId = this._diagnosticPlayId;
         this.seekChanging = true;
         this.pendingSeekProgress = target;
         this.showLoading();
-        const superseded = () => this._diagnosticPlayId !== operationPlayId
+        const superseded = () => !latestSeek()
+            || this._diagnosticPlayId !== operationPlayId
             || this.catchup?.programme !== programme
             || this.app?.currentPage !== 'watch';
         try {
@@ -3335,14 +3339,29 @@ class WatchPage {
             if (superseded()) return;
             await this.releaseProviderStreams();
             if (superseded()) return;
-            await this.play(prepared.content, prepared.url, { autoPlay: shouldResume, selections });
+            // Play/Pause and track or quality choices made while the provider
+            // answered apply: read them when the new stream is committed.
+            const selections = {
+                playbackQuality: this.playbackQuality,
+                audioTrackIndex: this.selectedAudioTrackIndex,
+                audioSelectionExplicit: this.audioSelectionExplicit,
+                subtitleStreamIndex: this.selectedSubtitleStreamIndex,
+                subtitleSelectionExplicit: this.subtitleSelectionExplicit,
+                subtitlePreferenceApplied: this.subtitlePreferenceApplied
+            };
+            await this.play(prepared.content, prepared.url, {
+                autoPlay: this.isPlaybackIntended(),
+                selections
+            });
         } catch (error) {
             if (error?.name !== 'AbortError') {
                 console.warn('[WatchPage] Catch-up playback failed after seeking:', error.message);
             }
         } finally {
-            this.seekChanging = false;
-            this.pendingSeekProgress = null;
+            if (latestSeek()) {
+                this.seekChanging = false;
+                this.pendingSeekProgress = null;
+            }
         }
     }
 
