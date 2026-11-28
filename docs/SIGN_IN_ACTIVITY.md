@@ -4,6 +4,12 @@ Administrators can browse the sign-in log in **Settings > Logs**. It records suc
 
 Password, verification-code and recovery-code fields, passkey responses, session cookies and authentication tokens are excluded from recording. Attempted usernames are recorded with character and length limits and can contain sensitive information accidentally entered in that field. Account names, addresses and client details remain personal data. The sign-in log is separate from the sanitized Diagnostics support snapshot.
 
+## Retention and privacy
+
+Administrators choose the retention under **Settings > Logs**: between 1 and 3,650 days, and a maximum of 1,000 to 1,000,000 entries. A shorter period or a lower maximum is applied when saved. Individual entries cannot be deleted from the interface.
+
+Choose a retention period that suits your privacy obligations. The log is stored in `content.db` in `/app/data`, so data-volume backups contain it, and restoring an older backup also restores entries that have since expired. Treat those backups as containing personal data.
+
 ## Storage allowances
 
 The default policy keeps entries for 90 days with a maximum allowance of 50,000 rows. The maximum is shared between protected activity (70%), challenged two-factor failures (15%) and ordinary failures (15%). Each failure group reserves 10% of its share for summaries. Failure records cannot consume the allowance for protected activity or the other failure group.

@@ -14,6 +14,17 @@ Malformed provider data and temporary database contention can leave an import in
 
 An optional startup guide refresh owns the same per-source synchronization lock as a full refresh. Concurrent manual or scheduled refreshes therefore cannot start another catalogue import for that source while its deferred guide is running.
 
+## Health and readiness
+
+`/api/health` and the startup state answer different questions:
+
+- `/api/health` reports whether the process can serve requests and reach its local storage. It returns `200` with status `ok` and the application version, or `503` with status `unavailable` while plugins load, during shutdown, after a failed startup or when a storage check fails. It does not contact providers and does not wait for catalogue imports. The container health check uses this endpoint.
+- `/api/startup` returns only the coarse application state: `starting`, `ready`, `degraded` or `failed`. `ready` and `degraded` both allow sign-in and normal use.
+
+Until the application is usable, other API requests, apart from version and sign-out, return `503` with `Retry-After: 2`. The sign-in page and open application pages check the startup state every two seconds and continue automatically when it becomes `ready` or `degraded`. No manual page refresh is needed. In the `degraded` state, saved catalogues remain usable and an incomplete import continues in the background or is retried by a later scheduled or manual refresh. A `failed` state shows “The server could not finish starting. Please try again later.” and keeps checking. When the server cannot be reached, the page shows “Waiting for the server. Please wait.” and retries with increasing intervals of up to 30 seconds.
+
+A one-time data conversion during an upgrade can prevent the server from answering any request, including `/api/health`. See [upgrade, backup and rollback](UPGRADING.md) for the health-check grace period.
+
 ## Existing installations
 
 An automatic, one-time compatibility step handles catalogues created before import completion was tracked separately:
