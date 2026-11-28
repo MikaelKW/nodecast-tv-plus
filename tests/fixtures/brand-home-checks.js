@@ -14,7 +14,7 @@ const pageNames = ['home', 'live', 'guide', 'movies', 'series', 'settings', 'acc
 // Pages with a navigation item, plus the separate movie/series player.
 const startPages = ['live', 'guide', 'movies', 'series', 'settings', 'watch'];
 
-async function openBrandHarness(page, harnessPath, startPage, { landingPage = 'home' } = {}) {
+async function openBrandHarness(page, harnessPath, startPage, { landingPage = 'home', mfaPending = false } = {}) {
     await page.route('**/api/startup', route => route.fulfill({ json: { state: 'ready' } }));
     await page.route(`**${harnessPath}`, route => route.fulfill({
         contentType: 'text/html',
@@ -23,19 +23,22 @@ async function openBrandHarness(page, harnessPath, startPage, { landingPage = 'h
             <body><div id="app">${navbarMarkup}
             <main class="main-content">${pageNames.map(name => (
                 `<div id="page-${name}" class="page">${name}</div>`
-            )).join('')}</main>
+            )).join('')}<div id="page-mfa-onboarding" class="page">mfa-onboarding</div></main>
             <button id="toggle-groups" hidden>Groups</button></div></body></html>`
     }));
     // Start from a fresh document even when only the hash differs.
     await page.goto('about:blank');
     await page.goto(`${harnessPath}#${startPage}`);
     await page.addStyleTag({ path: path.join(root, 'public/css/main.css') });
-    for (const file of ['basePath.js', 'startup.js', 'pages/WatchPage.js', 'app.js']) {
+    for (const file of ['basePath.js', 'startup.js', 'pages/WatchPage.js', 'pages/MfaOnboarding.js', 'app.js']) {
         await page.addScriptTag({ path: path.join(root, 'public/js', file) });
     }
-    await page.evaluate(async ({ pageNames, landingPage }) => {
-        window.NodeCastOnboarding = { isMfaPending: () => false };
-        window.brandTest = { events: [], stops: 0, nextEpisodeCancels: 0 };
+    await page.evaluate(async ({ pageNames, landingPage, mfaPending }) => {
+        window.brandTest = { events: [], stops: 0, nextEpisodeCancels: 0, mfaPromptsCompleted: 0 };
+        window.NodeCastOnboarding = {
+            isMfaPending: () => mfaPending,
+            completeMfaPrompt: () => brandTest.mfaPromptsCompleted++
+        };
         const recorder = name => ({
             init: async () => {},
             show: () => brandTest.events.push(`show:${name}`),
@@ -49,6 +52,17 @@ async function openBrandHarness(page, harnessPath, startPage, { landingPage = 'h
             cancelNextEpisode: () => brandTest.nextEpisodeCancels++,
             stop: () => brandTest.stops++
         });
+        // The first-run MFA prompt keeps its real show()/hide().
+        pages['mfa-onboarding'] = Object.assign(Object.create(MfaOnboardingPage.prototype), {
+            dialog: null
+        });
+        for (const method of ['show', 'hide']) {
+            const original = MfaOnboardingPage.prototype[method];
+            pages['mfa-onboarding'][method] = function () {
+                brandTest.events.push(`${method}:mfa-onboarding`);
+                return original.call(this);
+            };
+        }
         const watchHide = pages.watch.hide;
         pages.watch.hide = function () {
             brandTest.events.push('hide:watch');
@@ -66,6 +80,7 @@ async function openBrandHarness(page, harnessPath, startPage, { landingPage = 'h
             epgGuide: { fetchNowPlaying: async () => {}, startBackgroundRefresh() {} }
         });
         window.app = app;
+        pages['mfa-onboarding'].app = app;
         await app.init();
         brandTest.events = [];
         // Record whether the application handled the brand click itself
@@ -74,7 +89,7 @@ async function openBrandHarness(page, harnessPath, startPage, { landingPage = 'h
         document.addEventListener('click', event => {
             if (event.target.closest('#navbar-brand')) window.brandClickHandled = event.defaultPrevented;
         });
-    }, { pageNames, landingPage });
+    }, { pageNames, landingPage, mfaPending });
     await expect(page.locator(`#page-${startPage}`)).toHaveClass(/active/);
 }
 
@@ -142,6 +157,31 @@ function registerBrandHomeChecks({ harnessPath = '/brand-home-harness', mobile =
         expect(await page.evaluate(() => window.brandClickHandled)).toBe(true);
     });
 
+    test('the brand does not leave the pending first-run MFA prompt', async ({ page }) => {
+        await openBrandHarness(page, harnessPath, 'mfa-onboarding', { mfaPending: true });
+        const brand = page.locator('#navbar-brand');
+        // Not a link while the prompt is open: no href, no pointer cursor.
+        await expect(brand).not.toHaveAttribute('href', /.*/);
+        await expect(page.getByRole('link', { name: 'NodeCast TV Plus – Home' })).toHaveCount(0);
+        expect(await brand.evaluate(element => getComputedStyle(element).cursor)).toBe('default');
+        if (mobile) await brand.tap();
+        else await brand.click();
+        await expect(page.locator('#page-mfa-onboarding')).toHaveClass(/active/);
+        await expect(page.locator('#page-home')).not.toHaveClass(/active/);
+        expect(await page.evaluate(() => brandTest)).toMatchObject({ events: [], mfaPromptsCompleted: 0 });
+        expect(new URL(page.url()).hash).toBe('#mfa-onboarding');
+
+        // Finishing the prompt through Skip makes the brand a link to Home again.
+        await page.evaluate(() => app.pages['mfa-onboarding'].finishSkip());
+        await expectHome(page, harnessPath);
+        await expect(brand).toHaveAttribute('href', '#home');
+        await page.evaluate(() => app.navigateTo('movies'));
+        if (mobile) await brand.tap();
+        else await brand.click();
+        await expectHome(page, harnessPath);
+        expect(await page.evaluate(() => brandTest.mfaPromptsCompleted)).toBe(1);
+    });
+
     test('leaving the player through the brand matches the Home tab', async ({ page }) => {
         const leaveWatch = async action => {
             await openBrandHarness(page, harnessPath, 'watch');
@@ -160,7 +200,8 @@ function registerBrandHomeChecks({ harnessPath = '/brand-home-harness', mobile =
         expect(throughBrand).toEqual({
             events: ['hide:watch', 'show:home'],
             stops: 0,
-            nextEpisodeCancels: 1
+            nextEpisodeCancels: 1,
+            mfaPromptsCompleted: 0
         });
     });
 

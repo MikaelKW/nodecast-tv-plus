@@ -254,6 +254,10 @@ h4 {
   cursor: pointer;
 }
 
+.navbar-brand:not([href]) {
+  cursor: default;
+}
+
 .navbar-brand:focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
