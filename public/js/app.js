@@ -140,7 +140,13 @@ class App {
 
         // The brand opens Home like the Home tab. Modified clicks keep the
         // browser default so the link can still open in a new tab or window.
+        // During the first-run MFA prompt the brand is not a link (see
+        // MfaOnboardingPage) and must not leave the prompt.
         document.getElementById('navbar-brand')?.addEventListener('click', (e) => {
+            if (!e.currentTarget.hasAttribute('href')) {
+                e.preventDefault();
+                return;
+            }
             if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
             e.preventDefault();
             this.navigateTo('home');
