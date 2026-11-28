@@ -3,7 +3,9 @@ const { test, expect } = require('@playwright/test');
 
 const fixtureBaseUrl = `http://127.0.0.1:${process.env.NODECAST_TEST_FIXTURE_PORT || 3231}`;
 const providerTimeZone = 'Europe/Amsterdam';
-const adminPassword = crypto.randomBytes(24).toString('base64url');
+// Fixed for the fixture server's lifetime: Playwright starts a new worker,
+// and so reloads this file, after a failed test.
+const adminPassword = 'catchup-fixture-admin-password';
 
 function providerTime(date) {
     const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
@@ -153,6 +155,62 @@ test('a past programme plays from the provider archive and can be sought', async
     await page.waitForTimeout(2000);
     expect(await page.evaluate(() => document.querySelector('#watch-video').paused)).toBe(true);
     await page.evaluate(() => document.querySelector('#watch-video').play());
+
+    // The end of the programme is requested just before its stop, which the
+    // server accepts, instead of an empty range.
+    await page.evaluate(() => window.app.pages.watch.seekToContentTime(3600));
+    const endSeekStart = providerTime(new Date(programmeStart.getTime() + 59 * 60 * 1000));
+    await expect.poll(async () => (await catchupRequests())
+        .some(path => path.endsWith(`/1/${endSeekStart}/1501.ts`))).toBe(true);
+    // The fixture recording is shorter than the minute requested, so playback
+    // only shows that the new stream started from that minute.
+    await expect.poll(() => page.evaluate(() => window.app.pages.watch.getCurrentPlaybackTime()))
+        .toBeGreaterThanOrEqual(3540);
+    await expect(page.locator('#watch-transcode-status')).not.toContainText('Seek unavailable');
+
+    // A seek keeps the chosen quality limit, audio track and subtitles.
+    const sessionRequests = [];
+    await page.route('**/api/transcode/session', async route => {
+        sessionRequests.push(route.request().postDataJSON());
+        await route.continue();
+    });
+    const chooseSelections = quality => page.evaluate(value => {
+        const watch = window.app.pages.watch;
+        watch.playbackQuality = value;
+        watch.audioSelectionExplicit = true;
+        watch.subtitleSelectionExplicit = true;
+        return watch.selectedAudioTrackIndex;
+    }, quality);
+    const selections = () => page.evaluate(() => {
+        const watch = window.app.pages.watch;
+        return {
+            quality: watch.playbackQuality,
+            audio: watch.selectedAudioTrackIndex,
+            audioExplicit: watch.audioSelectionExplicit,
+            subtitlesExplicit: watch.subtitleSelectionExplicit
+        };
+    });
+    const audioTrack = await chooseSelections('480p');
+    expect(Number.isInteger(audioTrack)).toBe(true);
+    await page.evaluate(() => window.app.pages.watch.seekToContentTime(1200));
+    await expect.poll(() => sessionRequests.length).toBe(1);
+    expect(sessionRequests[0]).toMatchObject({ maxResolution: '480p', audioStreamIndex: audioTrack });
+    expect(sessionRequests[0].url).toContain(`/40/${providerTime(new Date(programmeStart.getTime() + 20 * 60 * 1000))}/1501.ts`);
+    await expect.poll(() => page.evaluate(() => window.app.pages.watch.getCurrentPlaybackTime()))
+        .toBeGreaterThanOrEqual(1200);
+    expect(await selections()).toEqual({ quality: '480p', audio: audioTrack, audioExplicit: true, subtitlesExplicit: true });
+
+    // Without a quality limit, the chosen audio track still gets its session.
+    await chooseSelections('auto');
+    await page.evaluate(() => window.app.pages.watch.seekToContentTime(600));
+    await expect.poll(() => sessionRequests.length).toBe(2);
+    expect(sessionRequests[1]).toMatchObject({ audioStreamIndex: audioTrack });
+    expect(sessionRequests[1].url).toContain(`/50/${providerTime(new Date(programmeStart.getTime() + 10 * 60 * 1000))}/1501.ts`);
+    expect(sessionRequests[1].maxResolution).toBeUndefined();
+    await expect.poll(() => page.evaluate(() => window.app.pages.watch.getCurrentPlaybackTime()))
+        .toBeGreaterThanOrEqual(600);
+    expect(await selections()).toEqual({ quality: 'auto', audio: audioTrack, audioExplicit: true, subtitlesExplicit: true });
+    await page.unroute('**/api/transcode/session');
 
     // Watch live while a seek waits for the provider wins over the seek.
     let releaseSeek;

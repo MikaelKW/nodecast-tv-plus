@@ -387,9 +387,18 @@ class WatchPage {
      * @param {Object} content - Movie or episode info
      * @param {string} streamUrl - Stream URL
      */
-    async play(content, streamUrl, { autoPlay = true } = {}) {
+    async play(content, streamUrl, { autoPlay = true, selections = null } = {}) {
         this.startPaused = !autoPlay;
         this.resetMediaTracks();
+        // A catch-up seek continues the same programme: the audio track,
+        // subtitles and quality limit the viewer chose stay in effect.
+        if (selections) {
+            this.selectedAudioTrackIndex = selections.audioTrackIndex;
+            this.audioSelectionExplicit = selections.audioSelectionExplicit;
+            this.selectedSubtitleStreamIndex = selections.subtitleStreamIndex;
+            this.subtitleSelectionExplicit = selections.subtitleSelectionExplicit;
+            this.subtitlePreferenceApplied = selections.subtitlePreferenceApplied;
+        }
         this.playbackTimeOffset = 0;
         this.sourceDuration = 0;
         this.resetDurationDisplay();
@@ -409,7 +418,7 @@ class WatchPage {
         this.favoriteBtn?.classList.toggle('hidden', Boolean(this.catchup));
         this.liveBtn?.classList.toggle('hidden', !this.catchup);
         this.sourceUrl = streamUrl;
-        this.playbackQuality = 'auto';
+        this.playbackQuality = selections?.playbackQuality || 'auto';
         this.updateQualityMenu();
 
         // Stop any Live TV playback before starting movie/series
@@ -433,7 +442,7 @@ class WatchPage {
         // Load video. A second selection may replace this request while its
         // settings, probe, or managed session is still loading.
         try {
-            await this.loadVideo(streamUrl);
+            await this.loadVideo(streamUrl, { keepSelectedAudio: Boolean(selections) });
         } catch (error) {
             if (error?.name === 'AbortError') return;
             throw error;
@@ -889,7 +898,8 @@ class WatchPage {
         skipStop = false,
         skipProbe = false,
         qualitySourceInfo = null,
-        forceDirectFallback = false
+        forceDirectFallback = false,
+        keepSelectedAudio = false
     } = {}) {
         // Store the URL for copy functionality
         this.currentUrl = url;
@@ -953,6 +963,10 @@ class WatchPage {
                     this.currentStreamInfo = info;
                     this.updateQualityBadge();
                     this.applyProbeTracks(info, url);
+                    if (keepSelectedAudio && this.hasKeptAudioSelection(info)) {
+                        await this.startSelectedAudioPlayback(info, diagnosticPlayId);
+                        return;
+                    }
                 }
             } catch (error) {
                 if (error?.name === 'AbortError') throw error;
@@ -977,6 +991,10 @@ class WatchPage {
                 this.currentStreamInfo = info;
                 this.updateQualityBadge();
                 this.applyProbeTracks(info, url);
+                if (keepSelectedAudio && this.hasKeptAudioSelection(info)) {
+                    await this.startSelectedAudioPlayback(info, diagnosticPlayId);
+                    return;
+                }
 
                 const globalResolution = settings.maxResolution || '1080p';
                 const globalHeight = PlaybackQuality.getHeight(globalResolution);
@@ -2577,6 +2595,16 @@ class WatchPage {
         }
     }
 
+    /**
+     * A reload that keeps the viewer's choices (a catch-up seek) plays an
+     * explicitly chosen audio track through the same session as choosing it
+     * does. A quality limit already carries the track with it.
+     */
+    hasKeptAudioSelection(streamInfo) {
+        return this.playbackQuality === 'auto'
+            && Number.isInteger(this.getSelectedAudioOptions(streamInfo).audioStreamIndex);
+    }
+
     async startSelectedAudioPlayback(streamInfo, playId = this._diagnosticPlayId) {
         this.assertPlaybackRequestCurrent(playId);
         const selected = this.getSelectedAudioOptions(streamInfo);
@@ -3206,7 +3234,9 @@ class WatchPage {
         const { channel, programme } = this.catchup;
         // An ongoing programme is only archived up to the present.
         const archivedUntil = (Date.now() - Date.parse(programme.start)) / 1000 - 60;
-        const limit = Math.max(0, Math.min(duration || 0, archivedUntil));
+        // The archive is requested up to the programme's end, so a request
+        // must start before it: the end itself plays the final second.
+        const limit = Math.max(0, Math.min((duration || 0) - 1, archivedUntil));
         const target = Math.max(0, Math.min(Number(requestedTime) || 0, limit));
 
         // Positions the current stream already holds are seeked in place.
@@ -3222,6 +3252,14 @@ class WatchPage {
 
         // Anything else is requested from the provider at the new position.
         const shouldResume = !this.video.paused;
+        const selections = {
+            playbackQuality: this.playbackQuality,
+            audioTrackIndex: this.selectedAudioTrackIndex,
+            audioSelectionExplicit: this.audioSelectionExplicit,
+            subtitleStreamIndex: this.selectedSubtitleStreamIndex,
+            subtitleSelectionExplicit: this.subtitleSelectionExplicit,
+            subtitlePreferenceApplied: this.subtitlePreferenceApplied
+        };
         // Watch live, Back or another selection while the provider answers
         // supersedes this seek; stop() and every new load advance the ID.
         const operationPlayId = this._diagnosticPlayId;
@@ -3243,7 +3281,7 @@ class WatchPage {
                 return;
             }
             if (superseded()) return;
-            await this.play(prepared.content, prepared.url, { autoPlay: shouldResume });
+            await this.play(prepared.content, prepared.url, { autoPlay: shouldResume, selections });
         } catch (error) {
             if (error?.name !== 'AbortError') {
                 console.warn('[WatchPage] Catch-up playback failed after seeking:', error.message);
