@@ -68,15 +68,20 @@ function forwardedKeysTrusted(req) {
     return trust !== undefined && trust !== false && trust !== 0 && trust !== DEFAULT_PROXY_TRUST;
 }
 
-function loginAddressKeys(req) {
+function passwordAttemptKeys(req) {
     const peer = addressKey(req.socket?.remoteAddress);
     const client = forwardedKeysTrusted(req) ? addressKey(req.ip) : peer;
-    return { client, peer, forwarded: client !== peer };
+    const username = String(req.body?.username || '').trim().toLowerCase();
+    return {
+        identityKey: `${client}:${username}`,
+        ipKey: client,
+        proxyIdentityKey: client !== peer ? `${peer}:${username}` : null
+    };
 }
 
 module.exports = {
     AttemptLimiter,
-    loginAddressKeys,
+    passwordAttemptKeys,
     passwordIdentityLimiter: new AttemptLimiter({
         maxAttempts: 5,
         windowMs: 15 * 60 * 1000,

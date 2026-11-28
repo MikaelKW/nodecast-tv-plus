@@ -9,7 +9,7 @@ const twoFactorAuth = require('../services/twoFactorAuth');
 const authAudit = require('../services/authAudit');
 const { normalizePreferences } = require('../../public/js/components/SubtitlePreferences');
 const {
-    loginAddressKeys,
+    passwordAttemptKeys,
     passwordIdentityLimiter,
     passwordIpLimiter,
     passwordProxyIdentityLimiter
@@ -38,10 +38,6 @@ function userMutationErrorStatus(error) {
     if (error?.code === 'USERNAME_EXISTS') return 409;
     if (error?.code === 'LAST_ADMIN') return 400;
     return 500;
-}
-
-function loginUsernameKey(req) {
-    return String(req.body?.username || '').trim().toLowerCase();
 }
 
 function attemptedUsername(req) {
@@ -297,14 +293,10 @@ router.post('/login', (req, res, next) => {
         return res.status(403).json({ error: 'Local sign-in is disabled. Use single sign-on.' });
     }
 
-    const addresses = loginAddressKeys(req);
-    const usernameKey = loginUsernameKey(req);
-    const identityKey = `${addresses.client}:${usernameKey}`;
-    const ipKey = addresses.client;
-    // Forwarded clients also share a per-account cap on the proxy address. It
-    // expires with its window and is not reset by a successful sign-in, so
+    // A forwarded client also shares a per-account cap on the proxy address.
+    // It expires with its window and is not reset by a successful sign-in, so
     // the owner signing in does not clear failures counted from other clients.
-    const proxyIdentityKey = addresses.forwarded ? `${addresses.peer}:${usernameKey}` : null;
+    const { identityKey, ipKey, proxyIdentityKey } = passwordAttemptKeys(req);
     if (rejectRateLimited(res, [
         passwordIdentityLimiter.check(identityKey),
         passwordIpLimiter.check(ipKey),
