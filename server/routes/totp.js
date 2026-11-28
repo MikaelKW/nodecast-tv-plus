@@ -72,6 +72,33 @@ router.post('/passkey-options', limitSecurityRequests, async (req, res) => {
 });
 
 router.post('/verify', limitSecurityRequests, async (req, res) => {
+    let challenge = null;
+    let user = null;
+    const credentialType = req.body?.credentialType || 'totp';
+    const secondFactor = credentialType === 'recovery' ? 'recovery_code'
+        : credentialType === 'passkey' ? 'passkey' : 'totp';
+    // Capture the context now: clearing the challenge regenerates the session.
+    const context = authAudit.contextFromRequest(req);
+    const audit = (entry) => {
+        const firstFactor = challenge?.firstFactor === 'sso' ? 'sso' : 'password';
+        authAudit.record({
+            event: 'sign_in',
+            method: challenge ? `${firstFactor}+${secondFactor}` : null,
+            flowId: challenge?.flowId || null,
+            verifiedChallenge: Boolean(challenge?.challengeId),
+            challengeKey: challenge?.challengeId || null,
+            context,
+            ...entry
+        });
+    };
+
+    // getChallenge() deletes an expired challenge, so keep its non-secret
+    // metadata to attribute the failure to the account and sign-in flow.
+    const stored = req.session?.twoFactorChallenge;
+    const storedMetadata = stored && typeof stored === 'object'
+        ? { userId: stored.userId, firstFactor: stored.firstFactor, flowId: stored.flowId, challengeId: stored.challengeId }
+        : null;
+
     try {
         challenge = twoFactorAuth.getChallenge(req);
         if (!challenge) {
@@ -94,7 +121,7 @@ router.post('/verify', limitSecurityRequests, async (req, res) => {
             return res.status(401).json({ error: 'The two-factor challenge is no longer valid.' });
         }
 
-        const type = req.body.credentialType || 'totp';
+        const type = credentialType;
         let valid = false;
         if (twoFactorAuth.availableMethods(user).includes(type)) {
             const challengeId = type === 'passkey' ? challenge.passkeyChallengeId : null;
@@ -107,7 +134,9 @@ router.post('/verify', limitSecurityRequests, async (req, res) => {
             });
         }
         if (!valid) {
-            audit({ outcome: 'failure', reason: isRecovery ? 'invalid_recovery_code' : 'invalid_mfa_code', user });
+            const reason = secondFactor === 'recovery_code' ? 'invalid_recovery_code'
+                : secondFactor === 'passkey' ? 'invalid_passkey' : 'invalid_mfa_code';
+            audit({ outcome: 'failure', reason, user });
             const state = twoFactorLimiter.recordFailure(key);
             if (!state.allowed) await twoFactorAuth.clearChallenge(req);
             return res.status(401).json({

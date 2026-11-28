@@ -361,6 +361,36 @@ async function run() {
         assert.equal(me.status, 200);
         assert.equal((await passwordless(synced)).status, 200, 'Synced passkeys that always report zero remain valid.');
         assert.equal((await passwordless(synced, { userVerified: false })).status, 401);
+
+        // The sign-in log records passkey sign-ins with their own methods and
+        // links the second step to the password step of the same flow.
+        const signInLog = await request('/api/auth-log?event=sign_in&pageSize=100', { jar: adminJar });
+        assert.equal(signInLog.status, 200);
+        const logged = signInLog.payload.entries;
+        const passwordlessEntries = logged.filter(entry => entry.method === 'passkey');
+        assert.deepEqual(passwordlessEntries.map(entry => [entry.outcome, entry.reason]).reverse(), [
+            ['success', null], ['success', null], ['failure', 'invalid_passkey']
+        ]);
+        assert.ok(passwordlessEntries.every(entry => entry.username === admin.username));
+        const secondStepEntries = logged.filter(entry => entry.method === 'password+passkey');
+        assert.deepEqual(secondStepEntries.map(entry => [entry.outcome, entry.reason]).reverse(), [
+            ['success', null], ['failure', 'invalid_passkey']
+        ]);
+        const firstFlow = secondStepEntries.at(-1).flowId;
+        assert.ok(firstFlow);
+        assert.deepEqual(logged.filter(entry => entry.flowId === firstFlow).map(entry => [entry.outcome, entry.method]).reverse(), [
+            ['mfa_required', 'password'], ['success', 'password+passkey']
+        ]);
+        const methodFilter = await request('/api/auth-log?method=password%2Bpasskey&pageSize=100', { jar: adminJar });
+        assert.equal(methodFilter.payload.entries.length, secondStepEntries.length);
+        const expiredRequest = await request('/api/auth/passkeys/login/verify', {
+            method: 'POST', body: { response: synced.assert((await passwordlessOptions()).options) }
+        });
+        assert.equal(expiredRequest.status, 400);
+        const expiredLog = await request('/api/auth-log?method=passkey&pageSize=100', { jar: adminJar });
+        assert.equal(expiredLog.payload.entries[0].reason, 'passkey_request_expired');
+        assert.equal(JSON.stringify(expiredLog.payload).includes(signedIn.assertion.response.signature), false,
+            'Passkey responses must not be recorded.');
         assert.equal((await passwordless(synced, { userHandle: crypto.randomBytes(32).toString('base64url') })).status, 401);
         assert.equal((await passwordless(synced, { origin: 'https://attacker.example' })).status, 401);
         const replayedPasswordless = await request('/api/auth/passkeys/login/verify', {
