@@ -9,9 +9,10 @@ const twoFactorAuth = require('../services/twoFactorAuth');
 const authAudit = require('../services/authAudit');
 const { normalizePreferences } = require('../../public/js/components/SubtitlePreferences');
 const {
-    clientAddressKey,
+    loginAddressKeys,
     passwordIdentityLimiter,
-    passwordIpLimiter
+    passwordIpLimiter,
+    passwordProxyIdentityLimiter
 } = require('../services/authRateLimiter');
 
 const limitOidcAuthorization = rateLimit({
@@ -39,9 +40,8 @@ function userMutationErrorStatus(error) {
     return 500;
 }
 
-function loginIdentityKey(req) {
-    const username = String(req.body?.username || '').trim().toLowerCase();
-    return `${clientAddressKey(req)}:${username}`;
+function loginUsernameKey(req) {
+    return String(req.body?.username || '').trim().toLowerCase();
 }
 
 function attemptedUsername(req) {
@@ -297,11 +297,18 @@ router.post('/login', (req, res, next) => {
         return res.status(403).json({ error: 'Local sign-in is disabled. Use single sign-on.' });
     }
 
-    const identityKey = loginIdentityKey(req);
-    const ipKey = clientAddressKey(req);
+    const addresses = loginAddressKeys(req);
+    const usernameKey = loginUsernameKey(req);
+    const identityKey = `${addresses.client}:${usernameKey}`;
+    const ipKey = addresses.client;
+    // Forwarded clients also share a per-account cap on the proxy address. It
+    // expires with its window and is not reset by a successful sign-in, so
+    // the owner signing in does not clear failures counted from other clients.
+    const proxyIdentityKey = addresses.forwarded ? `${addresses.peer}:${usernameKey}` : null;
     if (rejectRateLimited(res, [
         passwordIdentityLimiter.check(identityKey),
-        passwordIpLimiter.check(ipKey)
+        passwordIpLimiter.check(ipKey),
+        ...(proxyIdentityKey ? [passwordProxyIdentityLimiter.check(proxyIdentityKey)] : [])
     ])) {
         audit({ outcome: 'failure', reason: 'rate_limited' });
         return;
@@ -318,6 +325,7 @@ router.post('/login', (req, res, next) => {
             if (!user) {
                 passwordIdentityLimiter.recordFailure(identityKey);
                 passwordIpLimiter.recordFailure(ipKey);
+                if (proxyIdentityKey) passwordProxyIdentityLimiter.recordFailure(proxyIdentityKey);
                 const reason = info?.reason
                     || (info?.message === 'Missing credentials' ? 'missing_credentials' : null);
                 audit({ outcome: 'failure', reason, user: info?.user || null });
