@@ -139,6 +139,10 @@ class WatchPage {
         // through the old one.
         this.catchup = null;
         this.catchupStreamOffset = 0;
+        // Whether the viewer wants playback running while a reload replaces
+        // the stream. The teardown pauses the media element, which is not the
+        // viewer's choice; null means the element's own state applies.
+        this.playingIntent = null;
         this.currentTranscodeOptions = null;
         this.seekChanging = false;
         this.progressScrubbing = false;
@@ -287,10 +291,16 @@ class WatchPage {
             this.scheduleSelectedSubtitleRestore();
         });
         this.video?.addEventListener('playing', () => {
+            this.playingIntent = null;
             this.recordBrowserPlaybackStarted(this._diagnosticPlayId);
         });
         this.video?.addEventListener('seeked', () => this.scheduleSelectedSubtitleRestore());
-        this.video?.addEventListener('pause', () => this.onPause());
+        this.video?.addEventListener('pause', () => {
+            // Teardown for a reload pauses an element whose source is already
+            // removed; a pause of a loaded stream is the viewer's.
+            if (this.video.currentSrc) this.playingIntent = null;
+            this.onPause();
+        });
         this.video?.addEventListener('ended', () => this.onEnded());
         this.video?.addEventListener('error', (e) => {
             this.onError(e);
@@ -393,6 +403,7 @@ class WatchPage {
         const playRequest = (this._playRequestId || 0) + 1;
         this._playRequestId = playRequest;
         this.startPaused = !autoPlay;
+        this.playingIntent = Boolean(autoPlay);
         this.resetMediaTracks();
         // A catch-up seek continues the same programme: the audio track,
         // subtitles and quality limit the viewer chose stay in effect.
@@ -1485,7 +1496,22 @@ class WatchPage {
 
     // === Playback Controls ===
 
+    /** Whether playback should run, also while a reload replaces the stream. */
+    isPlaybackIntended() {
+        if (typeof this.playingIntent === 'boolean') return this.playingIntent;
+        return Boolean(this.video && !this.video.paused);
+    }
+
     togglePlay() {
+        // While a reload replaces the stream there is nothing to play or
+        // pause yet: the choice applies to the stream being loaded.
+        if (typeof this.playingIntent === 'boolean' && !this.video.currentSrc) {
+            this.playingIntent = !this.playingIntent;
+            this.startPaused = !this.playingIntent;
+            return;
+        }
+        // An explicit choice replaces any intent carried by a reload.
+        this.playingIntent = null;
         if (this.audioRecovery?.togglePendingPlayback()) return;
         if (this.video.paused) {
             this.video.play().catch(console.error);
@@ -1605,7 +1631,8 @@ class WatchPage {
             return;
         }
 
-        const shouldResume = !this.video.paused;
+        const shouldResume = this.isPlaybackIntended();
+        this.playingIntent = shouldResume;
         this.seekChanging = true;
         this.showLoading();
         this.stopHistoryTracking();
@@ -3274,7 +3301,9 @@ class WatchPage {
         }
 
         // Anything else is requested from the provider at the new position.
-        const shouldResume = !this.video.paused;
+        // A reload still in flight has paused the element; its intent counts.
+        const shouldResume = this.isPlaybackIntended();
+        this.playingIntent = shouldResume;
         const selections = {
             playbackQuality: this.playbackQuality,
             audioTrackIndex: this.selectedAudioTrackIndex,

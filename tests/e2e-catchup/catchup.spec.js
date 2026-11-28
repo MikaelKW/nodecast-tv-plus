@@ -200,6 +200,28 @@ test('a past programme plays from the provider archive and can be sought', async
     await page.unroute('**/api/probe?**');
     expect(await page.evaluate(() => document.querySelector('#watch-video').paused)).toBe(true);
     await page.evaluate(() => document.querySelector('#watch-video').play());
+    await expect.poll(() => page.evaluate(() => document.querySelector('#watch-video').paused)).toBe(false);
+
+    // The same while playing: the reload in flight has paused the element,
+    // but the second seek keeps the viewer's intent and playback resumes.
+    let releasePlayingProbe;
+    const playingProbeHeld = new Promise(resolve => { releasePlayingProbe = resolve; });
+    let playingProbes = 0;
+    await page.route('**/api/probe?**', async route => {
+        playingProbes += 1;
+        if (playingProbes === 1) await playingProbeHeld;
+        await route.continue();
+    });
+    await page.evaluate(() => { void window.app.pages.watch.seekToContentTime(1500); });
+    await expect.poll(() => playingProbes).toBe(1);
+    expect(await page.evaluate(() => document.querySelector('#watch-video').paused)).toBe(true);
+    await page.evaluate(() => { void window.app.pages.watch.seekToContentTime(2100); });
+    await expect.poll(() => playingProbes).toBe(2);
+    releasePlayingProbe();
+    await expect.poll(() => page.evaluate(() => window.app.pages.watch.getCurrentPlaybackTime()))
+        .toBeGreaterThan(2102);
+    await page.unroute('**/api/probe?**');
+    expect(await page.evaluate(() => document.querySelector('#watch-video').paused)).toBe(false);
 
     // The end of the programme is requested just before its stop, which the
     // server accepts, instead of an empty range.
