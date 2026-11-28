@@ -455,6 +455,41 @@ test('catch-up starts and seeks on a provider account limited to one stream', as
     await expect.poll(() => page.evaluate(() => window.app.pages.watch.getCurrentPlaybackTime()))
         .toBeGreaterThan(1201);
 
+    let archiveRequests = 0;
+    await page.route('**/api/proxy/xtream/*/catchup/**', async route => {
+        archiveRequests += 1;
+        await route.continue();
+    });
+
+    // A second seek while the first one's session deletion is still pending
+    // waits for that deletion as well.
+    const deletesBefore = slowDeletes;
+    await page.evaluate(() => { void window.app.pages.watch.seekToContentTime(1800); });
+    await expect.poll(() => slowDeletes).toBe(deletesBefore + 1);
+    await page.evaluate(() => { void window.app.pages.watch.seekToContentTime(3000); });
+    await expect.poll(() => page.evaluate(() => window.app.pages.watch.getCurrentPlaybackTime()))
+        .toBeGreaterThan(3001);
+    expect((await singleStreamConnections(username)).refused).toEqual([]);
+
+    // A seek into the loaded part while that stream's session is already
+    // being deleted reloads the archive instead of seeking a retired stream.
+    await expect.poll(() => page.evaluate(() => window.app.pages.watch.currentSessionId)).toBeTruthy();
+    const requestsBefore = archiveRequests;
+    const deletesBeforeRetire = slowDeletes;
+    await page.evaluate(() => { void window.app.pages.watch.seekToContentTime(600); });
+    await expect.poll(() => slowDeletes).toBe(deletesBeforeRetire + 1);
+    const inPlaceTarget = await page.evaluate(() => {
+        const watch = window.app.pages.watch;
+        const video = document.querySelector('#watch-video');
+        const start = watch.catchupStreamOffset + watch.playbackTimeOffset;
+        return start + Math.max(0, video.seekable.length ? video.seekable.start(0) : 0) + 1;
+    });
+    await page.evaluate(target => { void window.app.pages.watch.seekToContentTime(target); }, inPlaceTarget);
+    await expect.poll(() => archiveRequests).toBe(requestsBefore + 2);
+    await expect.poll(() => page.evaluate(() => window.app.pages.watch.getCurrentPlaybackTime()))
+        .toBeGreaterThan(inPlaceTarget + 1);
+    await page.unroute('**/api/proxy/xtream/*/catchup/**');
+
     // Watch live from a managed archive session waits until the session has
     // closed its provider connection.
     await page.locator('#watch-live-btn').click();

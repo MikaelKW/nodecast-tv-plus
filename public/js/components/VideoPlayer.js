@@ -30,6 +30,8 @@ class VideoPlayer {
         this._pendingConnectionRequest = null;
         this._pendingLeaseRequests = 0;
         this._xtreamStreamFormats = new Map();
+        // Transcode session deletions still waiting for the server.
+        this.pendingSessionTeardowns = new Set();
         this.playbackLeaseId = this.getPlaybackLeaseId();
         this.playbackLeaseHeartbeatTimer = null;
         this.currentChannel = null;
@@ -894,10 +896,13 @@ class VideoPlayer {
             const sessionId = this.currentSessionId;
             this.currentSessionId = null;
             console.log('[Player] Stopping transcode session:', sessionId);
+            const teardown = fetch(NodeCastUrl.resolve(`/api/transcode/${sessionId}`), { method: 'DELETE' })
+                .catch(err => console.error('Failed to stop session:', err));
+            this.pendingSessionTeardowns.add(teardown);
             try {
-                await fetch(NodeCastUrl.resolve(`/api/transcode/${sessionId}`), { method: 'DELETE' });
-            } catch (err) {
-                console.error('Failed to stop session:', err);
+                await teardown;
+            } finally {
+                this.pendingSessionTeardowns.delete(teardown);
             }
         }
     }

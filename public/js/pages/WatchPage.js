@@ -143,6 +143,10 @@ class WatchPage {
         // the stream. The teardown pauses the media element, which is not the
         // viewer's choice; null means the element's own state applies.
         this.playingIntent = null;
+        // Transcode session deletions still waiting for the server, and
+        // whether the loaded stream's session is already being deleted.
+        this.pendingSessionTeardowns = new Set();
+        this.sessionRetired = false;
         this.currentTranscodeOptions = null;
         this.seekChanging = false;
         this.progressScrubbing = false;
@@ -282,6 +286,7 @@ class WatchPage {
         });
         this.video?.addEventListener('seeking', () => this.ensureSelectedSubtitleWindow({ prioritize: true }));
         this.video?.addEventListener('loadedmetadata', () => {
+            this.sessionRetired = false;
             this.onMetadataLoaded();
             this.updateSubtitleOverlayGeometry();
             this.scheduleSelectedSubtitleRestore();
@@ -725,11 +730,19 @@ class WatchPage {
         if (this.currentSessionId) {
             const sessionId = this.currentSessionId;
             this.currentSessionId = null;
+            // The loaded stream belongs to this session; it cannot be seeked
+            // in place any more once its deletion has started.
+            this.sessionRetired = true;
             console.log('[WatchPage] Stopping transcode session:', sessionId);
+            const teardown = fetch(NodeCastUrl.resolve(`/api/transcode/${sessionId}`), { method: 'DELETE' })
+                .catch(err => console.error('Failed to stop session:', err));
+            // Callers that find no session must still be able to wait for
+            // one whose deletion another caller started.
+            this.pendingSessionTeardowns.add(teardown);
             try {
-                await fetch(NodeCastUrl.resolve(`/api/transcode/${sessionId}`), { method: 'DELETE' });
-            } catch (err) {
-                console.error('Failed to stop session:', err);
+                await teardown;
+            } finally {
+                this.pendingSessionTeardowns.delete(teardown);
             }
         }
     }
@@ -3272,7 +3285,10 @@ class WatchPage {
         }
         await Promise.all([
             this.stopTranscodeSession(),
-            livePlayer?.stopTranscodeSession?.()
+            livePlayer?.stopTranscodeSession?.(),
+            // Deletions started earlier, by an overlapping seek or a stop.
+            ...this.pendingSessionTeardowns,
+            ...(livePlayer?.pendingSessionTeardowns || [])
         ]);
     }
 
@@ -3296,10 +3312,11 @@ class WatchPage {
         this.catchupSeekGeneration = seekGeneration;
         const latestSeek = () => this.catchupSeekGeneration === seekGeneration;
 
-        // Positions the current stream already holds are seeked in place.
+        // Positions the current stream already holds are seeked in place,
+        // unless that stream's session is already being deleted.
         const streamStart = this.catchupStreamOffset + this.playbackTimeOffset;
         const mediaTarget = target - streamStart;
-        const seekable = this.video.seekable;
+        const seekable = this.sessionRetired ? null : this.video.seekable;
         for (let index = 0; seekable && index < seekable.length; index++) {
             if (mediaTarget >= seekable.start(index) && mediaTarget <= seekable.end(index)) {
                 // This replaces any earlier seek still waiting for the provider.
