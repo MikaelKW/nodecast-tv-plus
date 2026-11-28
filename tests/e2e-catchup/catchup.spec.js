@@ -178,6 +178,27 @@ test('a past programme plays from the provider archive and can be sought', async
         .toBeGreaterThanOrEqual(2400);
     await page.waitForTimeout(2000);
     expect(await page.evaluate(() => document.querySelector('#watch-video').paused)).toBe(true);
+
+    // A second paused seek while the first is still loading stays paused,
+    // also when the first, superseded load finishes after it.
+    let releaseFirstProbe;
+    const firstProbeHeld = new Promise(resolve => { releaseFirstProbe = resolve; });
+    let probes = 0;
+    await page.route('**/api/probe?**', async route => {
+        probes += 1;
+        if (probes === 1) await firstProbeHeld;
+        await route.continue();
+    });
+    await page.evaluate(() => { void window.app.pages.watch.seekToContentTime(1500); });
+    await expect.poll(() => probes).toBe(1);
+    await page.evaluate(() => { void window.app.pages.watch.seekToContentTime(2100); });
+    await expect.poll(() => probes).toBe(2);
+    releaseFirstProbe();
+    await expect.poll(() => page.evaluate(() => window.app.pages.watch.getCurrentPlaybackTime()))
+        .toBeGreaterThanOrEqual(2100);
+    await page.waitForTimeout(2000);
+    await page.unroute('**/api/probe?**');
+    expect(await page.evaluate(() => document.querySelector('#watch-video').paused)).toBe(true);
     await page.evaluate(() => document.querySelector('#watch-video').play());
 
     // The end of the programme is requested just before its stop, which the
@@ -351,15 +372,23 @@ test('catch-up starts and seeks on a provider account limited to one stream', as
     await expect.poll(() => slowDeletes).toBeGreaterThanOrEqual(1);
     await expect.poll(() => page.evaluate(() => window.app.pages.watch.getCurrentPlaybackTime()))
         .toBeGreaterThan(1201);
+
+    // Watch live from a managed archive session waits until the session has
+    // closed its provider connection.
+    await page.locator('#watch-live-btn').click();
+    await expect(page.locator('#page-live')).toHaveClass(/active/);
+    await expect.poll(() => slowDeletes).toBeGreaterThanOrEqual(2);
+    await expect.poll(() => page.evaluate(() => document.querySelector('#video-player')?.currentTime || 0))
+        .toBeGreaterThan(1);
     await page.unroute('**/api/transcode/*');
 
     const connections = await singleStreamConnections(username);
     expect(connections.refused).toEqual([]);
     expect(connections.maxActive).toBe(1);
-    // Live, the recording, and the recording from each seek position.
-    expect(connections.total).toBeGreaterThanOrEqual(5);
+    // Live, the recording, the recording from each seek position, and live.
+    expect(connections.total).toBeGreaterThanOrEqual(6);
     expect(browserErrors).toEqual([]);
 
-    await page.evaluate(() => window.app.pages.watch.stop({ saveHistory: false }));
+    await page.evaluate(() => window.app.player?.stop?.());
     await removeSource(page, source.id);
 });

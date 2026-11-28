@@ -388,6 +388,10 @@ class WatchPage {
      * @param {string} streamUrl - Stream URL
      */
     async play(content, streamUrl, { autoPlay = true, selections = null } = {}) {
+        // The paused start belongs to this request: a superseded request
+        // finishing later must not clear it for the one that replaced it.
+        const playRequest = (this._playRequestId || 0) + 1;
+        this._playRequestId = playRequest;
         this.startPaused = !autoPlay;
         this.resetMediaTracks();
         // A catch-up seek continues the same programme: the audio track,
@@ -449,7 +453,7 @@ class WatchPage {
         } finally {
             // Only the initial start honours the request; later reloads such
             // as quality changes start playing as usual.
-            this.startPaused = false;
+            if (this._playRequestId === playRequest) this.startPaused = false;
         }
         if (this.content !== content || this.sourceUrl !== streamUrl) return;
         this.subtitleLoadingEnabled = true;
@@ -3317,8 +3321,16 @@ class WatchPage {
     async watchCatchupChannelLive() {
         const channel = this.catchup?.channel;
         if (!channel) return;
+        // Start closing a managed archive session now and wait for it before
+        // live playback opens the account's stream; stop() still cancels a
+        // pending seek at once.
+        const released = this.releaseProviderStreams();
         this.stop({ saveHistory: false });
         this.app.navigateTo('live');
+        const liveChannel = this.app.channelList?.currentChannel;
+        await released;
+        // Another channel or page chosen meanwhile wins.
+        if (this.app.currentPage !== 'live' || this.app.channelList?.currentChannel !== liveChannel) return;
         try {
             await this.app.channelList?.playChannelRecord(channel);
         } catch (error) {
