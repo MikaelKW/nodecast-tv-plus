@@ -168,8 +168,44 @@ function testRelyingPartyConfiguration() {
     assert.equal(resolveRelyingParty('https://[::1]').reason, 'IP_ADDRESS_ORIGIN');
 }
 
+function testChallengeLifetime() {
+    const passkeyService = require('../server/services/passkeyService');
+    const realNow = Date.now;
+    let now = realNow();
+    Date.now = () => now;
+    try {
+        // A challenge can be consumed once, for its own purpose only.
+        const once = passkeyService.issueChallenge('sign-in', 'challenge-a');
+        assert.equal(passkeyService.consumeChallenge(once, 'sign-in').challenge, 'challenge-a');
+        assert.equal(passkeyService.consumeChallenge(once, 'sign-in'), null, 'A consumed challenge cannot be replayed.');
+
+        const otherPurpose = passkeyService.issueChallenge('registration', 'challenge-b', { userId: 1 });
+        assert.equal(passkeyService.consumeChallenge(otherPurpose, 'sign-in'), null);
+        assert.equal(passkeyService.consumeChallenge(otherPurpose, 'registration'), null,
+            'A challenge presented for the wrong purpose is discarded.');
+
+        // A challenge stays valid until its lifetime ends and is rejected afterwards.
+        const fresh = passkeyService.issueChallenge('sign-in', 'challenge-c');
+        now += passkeyService.CHALLENGE_TTL_MS - 1;
+        assert.equal(passkeyService.consumeChallenge(fresh, 'sign-in').challenge, 'challenge-c');
+        const expiring = passkeyService.issueChallenge('sign-in', 'challenge-d');
+        now += passkeyService.CHALLENGE_TTL_MS;
+        assert.equal(passkeyService.consumeChallenge(expiring, 'sign-in'), null, 'An expired challenge is rejected.');
+
+        // Revoking a user's challenges leaves other users' challenges intact.
+        const mine = passkeyService.issueChallenge('registration', 'challenge-e', { userId: 7 });
+        const theirs = passkeyService.issueChallenge('registration', 'challenge-f', { userId: 8 });
+        passkeyService.revokeUserChallenges(7);
+        assert.equal(passkeyService.consumeChallenge(mine, 'registration'), null);
+        assert.equal(passkeyService.consumeChallenge(theirs, 'registration').challenge, 'challenge-f');
+    } finally {
+        Date.now = realNow;
+    }
+}
+
 async function run() {
     testRelyingPartyConfiguration();
+    testChallengeLifetime();
 
     const dataDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'nodecast-passkeys-'));
     const secrets = {
@@ -334,6 +370,22 @@ async function run() {
         });
         assert.equal(replayedAssertion.status, 401, 'An assertion for an earlier challenge must be rejected.');
 
+        // The second step rejects assertions made for another origin or RP ID.
+        for (const overrides of [{ origin: 'https://attacker.example' }, { rpId: 'attacker.example' }]) {
+            const foreignLogin = await beginPasswordLogin(admin.username, admin.password);
+            const foreignOptions = await request('/api/auth/2fa/passkey-options', {
+                method: 'POST', jar: foreignLogin.jar, body: {}
+            });
+            assert.equal(foreignOptions.status, 200);
+            const foreignAssertion = await request('/api/auth/2fa/verify', {
+                method: 'POST',
+                jar: foreignLogin.jar,
+                body: { credentialType: 'passkey', credential: synced.assert(foreignOptions.payload.options, overrides) }
+            });
+            assert.equal(foreignAssertion.status, 401, `A second-factor assertion with ${JSON.stringify(overrides)} must be rejected.`);
+            assert.equal(foreignAssertion.jar.hasPrefix('nodecast_auth_'), false);
+        }
+
         // Passwordless sign-in uses discoverable credentials and requires user verification.
         async function passwordlessOptions() {
             const jar = new CookieJar();
@@ -377,7 +429,7 @@ async function run() {
         assert.ok(passwordlessEntries.every(entry => entry.username === admin.username));
         const secondStepEntries = logged.filter(entry => entry.method === 'password+passkey');
         assert.deepEqual(secondStepEntries.map(entry => [entry.outcome, entry.reason]).reverse(), [
-            ['success', null], ['failure', 'invalid_passkey']
+            ['success', null], ['failure', 'invalid_passkey'], ['failure', 'invalid_passkey'], ['failure', 'invalid_passkey']
         ]);
         const firstFlow = secondStepEntries.at(-1).flowId;
         assert.ok(firstFlow);
@@ -396,6 +448,7 @@ async function run() {
             'Passkey responses must not be recorded.');
         assert.equal((await passwordless(synced, { userHandle: crypto.randomBytes(32).toString('base64url') })).status, 401);
         assert.equal((await passwordless(synced, { origin: 'https://attacker.example' })).status, 401);
+        assert.equal((await passwordless(synced, { rpId: 'attacker.example' })).status, 401);
         const replayedPasswordless = await request('/api/auth/passkeys/login/verify', {
             method: 'POST', jar: signedIn.jar, body: { response: signedIn.assertion }
         });
@@ -453,6 +506,11 @@ async function run() {
             method: 'POST', jar: login.jar, body: { credentialType: 'recovery', credential: adminRecoveryCodes[0] }
         })));
         assert.deepEqual(race.map(result => result.status).sort(), [200, 401]);
+        const usedCodeLogin = await beginPasswordLogin(admin.username, admin.password);
+        const usedCode = await request('/api/auth/2fa/verify', {
+            method: 'POST', jar: usedCodeLogin.jar, body: { credentialType: 'recovery', credential: adminRecoveryCodes[0] }
+        });
+        assert.equal(usedCode.status, 401, 'A used recovery code cannot be used again later.');
 
         // A viewer with a pending sign-in loses it when an administrator resets
         // the account's second factors.
