@@ -483,6 +483,37 @@ test('a past programme plays from the provider archive and can be sought', async
     expect(await selections()).toEqual({ quality: 'auto', audio: audioTrack, audioExplicit: true, subtitlesExplicit: true });
     await page.unroute('**/api/transcode/session');
 
+    // Watch live and then a guide start waiting behind the same deletion:
+    // the guide start is the later choice and plays, live does not start.
+    await page.evaluate(() => {
+        const channelList = window.app.channelList;
+        const play = channelList.playChannelRecord.bind(channelList);
+        window.__liveStarts = 0;
+        channelList.playChannelRecord = (...args) => {
+            window.__liveStarts += 1;
+            return play(...args);
+        };
+        window.app.pages.watch.pendingSessionTeardowns.add(new Promise(resolve => { window.__finishLiveTeardown = resolve; }));
+    });
+    const releasesBeforeLive = await page.evaluate(() => window.__commitReleases);
+    await page.locator('#watch-live-btn').click();
+    await expect(page.locator('#page-live')).toHaveClass(/active/);
+    await expect.poll(() => page.evaluate(() => window.__commitReleases)).toBe(releasesBeforeLive + 1);
+    await openGuideInThePast(page);
+    await archived.click();
+    await page.locator('#modal-catchup-watch').click();
+    await expect.poll(() => page.evaluate(() => window.__commitReleases)).toBe(releasesBeforeLive + 2);
+    await page.evaluate(() => {
+        window.app.pages.watch.pendingSessionTeardowns.clear();
+        window.__finishLiveTeardown();
+    });
+    await expect(page.locator('#page-watch')).toHaveClass(/active/);
+    await expect.poll(() => page.evaluate(() => window.app.pages.watch.content?.title)).toBe('Archived Test Programme');
+    await page.waitForTimeout(2000);
+    expect(await page.evaluate(() => window.__liveStarts)).toBe(0);
+    await expect(page.locator('#page-watch')).toHaveClass(/active/);
+    await expect.poll(async () => (await watchState()).paused).toBe(false);
+
     // Watch live while a seek waits for the provider wins over the seek.
     let releaseSeek;
     const seekHeld = new Promise(resolve => { releaseSeek = resolve; });

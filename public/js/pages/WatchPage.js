@@ -3441,11 +3441,16 @@ class WatchPage {
         // pending seek at once.
         let selection;
         let watchPlayback;
+        // Watch live takes part in the transitions that seeks and guide
+        // starts share: a later one replaces it, and it replaces earlier ones.
+        const transition = (this.catchupTransition || 0) + 1;
+        this.catchupTransition = transition;
         // Any channel selection or other playback meanwhile wins, also when
         // it selects the channel that was already current. Leaving Live TV
         // does not: the archive is already stopped, and live playback then
         // continues in the background like other playback.
-        const isCurrent = () => this.app.channelList?.selectionGeneration === selection
+        const isCurrent = () => this.catchupTransition === transition
+            && this.app.channelList?.selectionGeneration === selection
             && this._diagnosticPlayId === watchPlayback;
         const released = this.releaseProviderStreams({ isCurrent });
         this.stop({ saveHistory: false });
