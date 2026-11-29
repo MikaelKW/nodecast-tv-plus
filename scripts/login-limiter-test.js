@@ -181,6 +181,29 @@ async function failAddress(base, addressFor, prefix, count = ADDRESS_LIMIT) {
             'The per-proxy account limit does not block other accounts');
         await stopServer(server);
 
+        // A successful sign-in must not erase the proxy-wide account history.
+        server = await startServer(path.join(temporary, 'proxy-account-success'), 'loopback');
+        const invalidPassword = crypto.randomBytes(24).toString('base64url');
+        for (let i = 0; i < PROXY_ACCOUNT_LIMIT; i++) {
+            if (i === 12) {
+                assertSignedIn(await login(server.base, { password: server.password, address: '203.0.113.200' }),
+                    'A successful client can sign in before the shared account limit');
+            }
+            assertRejected(await login(server.base, { password: invalidPassword, address: `198.51.100.${i + 1}` }),
+                'Failures on both sides of a successful sign-in retain their count');
+        }
+        assertLimited(await login(server.base, { password: server.password, address: '203.0.113.201' }),
+            'A successful sign-in did not reset the shared proxy/account allowance');
+        await stopServer(server);
+
+        server = await startServer(path.join(temporary, 'hop-count'), '1');
+        await failAccount(server.base, () => '198.51.100.10');
+        assertLimited(await login(server.base, { password: server.password, address: '198.51.100.10' }),
+            'An explicit hop-count setting retains the failing client limit');
+        assertSignedIn(await login(server.base, { password: server.password, address: '198.51.100.11' }),
+            'An explicit hop-count setting separates forwarded clients');
+        await stopServer(server);
+
         // With the default trust list a LAN client connecting directly is a
         // trusted hop, so its forwarded header must not split or reset its
         // allowance: the connecting address keys the limiters.
