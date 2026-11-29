@@ -60,7 +60,7 @@ function addressKey(address) {
 
 // The default trust list covers every private network, so on a direct LAN
 // deployment the connecting client itself could rotate X-Forwarded-For to
-// obtain fresh allowances. Forwarded addresses therefore key the password
+// obtain fresh allowances. Forwarded addresses therefore key the sign-in
 // limiters only when TRUST_PROXY names the trusted proxies explicitly;
 // otherwise the connecting (peer) address is used, which cannot be spoofed.
 function forwardedKeysTrusted(req) {
@@ -68,9 +68,14 @@ function forwardedKeysTrusted(req) {
     return trust !== undefined && trust !== false && trust !== 0 && trust !== DEFAULT_PROXY_TRUST;
 }
 
-function passwordAttemptKeys(req) {
+function signInAddressKeys(req) {
     const peer = addressKey(req.socket?.remoteAddress);
     const client = forwardedKeysTrusted(req) ? addressKey(req.ip) : peer;
+    return { peer, client };
+}
+
+function passwordAttemptKeys(req) {
+    const { peer, client } = signInAddressKeys(req);
     const username = String(req.body?.username || '').trim().toLowerCase();
     return {
         identityKey: `${client}:${username}`,
@@ -81,6 +86,7 @@ function passwordAttemptKeys(req) {
 
 module.exports = {
     AttemptLimiter,
+    signInAddressKeys,
     passwordAttemptKeys,
     passwordIdentityLimiter: new AttemptLimiter({
         maxAttempts: 5,
