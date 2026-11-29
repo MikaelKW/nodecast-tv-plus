@@ -160,17 +160,19 @@ function startProvider(timeshiftRequests, archiveTableRequests) {
                     res.writeHead(500);
                     return res.end();
                 }
-                // Hourly listings for the last day; the gap channel has
-                // none of its past programmes in the archive.
+                // Hourly listings for the last day, the last one on air from
+                // half an hour ago (anchored to now, so the result does not
+                // depend on the time of day); the gap channel has none of
+                // its past programmes in the archive.
                 const hour = 60 * MINUTE;
-                const base = Math.floor(Date.now() / hour) * hour;
+                const now = Date.now();
                 const listings = [];
-                for (let index = -24; index <= 1; index++) {
-                    const from = base + index * hour;
+                for (let index = -24; index <= 0; index++) {
+                    const from = Math.floor((now - 30 * MINUTE) / 1000) * 1000 + index * hour;
                     listings.push({
                         start_timestamp: String(from / 1000),
                         stop_timestamp: String((from + hour) / 1000),
-                        has_archive: streamId === '2003' || from + hour > Date.now() ? 0 : 1
+                        has_archive: streamId === '2003' || from + hour > now ? 0 : 1
                     });
                 }
                 return json({ epg_listings: listings });
