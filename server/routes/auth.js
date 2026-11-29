@@ -34,12 +34,12 @@ const limitSessionStatus = rateLimit({
     })
 });
 
-// Recording the MFA onboarding choice is cheap but writes to the user store,
-// so each account gets a small request budget.
+// Recording the MFA onboarding choice writes to the user store, so each
+// client gets a request budget. It runs before authentication, so the
+// budget also covers requests that fail to authenticate.
 const limitMfaOnboardingUpdates = rateLimit({
-    limit: 30,
+    limit: 60,
     windowMs: 60 * 1000,
-    keyGenerator: req => String(req.user.id),
     standardHeaders: 'draft-7',
     legacyHeaders: false,
     message: { error: 'Too many MFA onboarding updates. Try again shortly.' }
@@ -502,7 +502,7 @@ router.put('/me/last-live-channel', auth.requireAuth, async (req, res) => {
  * account can be changed, and repeating the request is harmless.
  * PUT /api/auth/me/mfa-onboarding
  */
-router.put('/me/mfa-onboarding', auth.requireAuth, limitMfaOnboardingUpdates, async (req, res) => {
+router.put('/me/mfa-onboarding', limitMfaOnboardingUpdates, auth.requireAuth, async (req, res) => {
     try {
         await db.users.completeMfaOnboarding(req.user.id);
         res.json({ mfaOnboardingPending: false });
