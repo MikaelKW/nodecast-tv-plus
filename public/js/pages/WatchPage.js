@@ -955,7 +955,7 @@ class WatchPage {
 
         // Stop any existing playback
         if (!skipStop) {
-            this.stop();
+            this.stop({ reload: true });
         } else {
             this.finishBrowserPlayback('browser_replaced');
             this._diagnosticPlayId += 1;
@@ -1471,7 +1471,10 @@ class WatchPage {
         if (this.volumeSlider) this.volumeSlider.value = savedVolume;
     }
 
-    stop({ saveHistory = true } = {}) {
+    stop({ saveHistory = true, reload = false } = {}) {
+        // Stopping playback, other than to load the next stream, also cancels
+        // catch-up seeks that are still waiting for the provider.
+        if (!reload) this.beginCatchupRequest();
         this.playbackProbeController?.abort();
         this.playbackProbeController = null;
         this.audioRecovery?.dispose();
@@ -3364,19 +3367,20 @@ class WatchPage {
         // Anything else is requested from the provider at the new position.
         // A reload still in flight has paused the element; its intent counts.
         this.playingIntent = this.isPlaybackIntended();
-        // Watch live, Back, another selection or a later seek while the
-        // provider answers supersedes this seek; stop() and every new load
-        // advance the ID.
-        const operationPlayId = this._diagnosticPlayId;
         this.seekChanging = true;
         this.pendingSeekProgress = target;
         this.showLoading();
-        // Before the current stream is released, a newer request, another
-        // playback or leaving the Watch page cancels the seek. Afterwards
-        // only a newer committed transition or another playback replaces it.
+        // Before the current stream is released, a newer request (another
+        // seek, a guide start, Watch live, or a stop such as Back), another
+        // programme or leaving the Watch page cancels the seek. An older
+        // committed reload of the same programme does not: it only fills the
+        // gap until this one is ready. Once this seek commits, only a newer
+        // committed transition or another playback replaces it.
         let commit = null;
-        const replaced = () => (commit === null ? !latestSeek() : this.catchupCommit !== commit)
-            || this._diagnosticPlayId !== operationPlayId
+        let committedPlayId = null;
+        const replaced = () => (commit === null
+            ? !latestSeek()
+            : this.catchupCommit !== commit || this._diagnosticPlayId !== committedPlayId)
             || this.catchup?.programme !== programme;
         const superseded = () => replaced() || this.app?.currentPage !== 'watch';
         try {
@@ -3404,6 +3408,7 @@ class WatchPage {
             // completed even if the viewer leaves the Watch page meanwhile:
             // playback continues in the background as it would have.
             ({ request, commit } = this.commitCatchupTransition());
+            committedPlayId = this._diagnosticPlayId;
             await this.releaseProviderStreams({ isCurrent: () => !replaced() });
             if (replaced()) return;
             // Play/Pause and track or quality choices made while the provider

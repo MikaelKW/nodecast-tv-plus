@@ -434,6 +434,31 @@ test('a past programme plays from the provider archive and can be sought', async
     await expect.poll(async () => (await watchState()).time).toBeLessThan(1500);
     await expect.poll(async () => (await watchState()).paused).toBe(false);
 
+    // A newer seek still waiting for the provider while an older committed
+    // seek fills the gap is not cancelled by it: the newer position wins.
+    await page.evaluate(() => {
+        window.app.pages.watch.pendingSessionTeardowns.add(new Promise(resolve => { window.__finishGapTeardown = resolve; }));
+    });
+    const releasesBeforeGap = await page.evaluate(() => window.__seekReleasing);
+    await page.evaluate(() => { void window.app.pages.watch.seekToContentTime(600); });
+    await expect.poll(() => page.evaluate(() => window.__seekReleasing)).toBe(releasesBeforeGap + 1);
+    const newerSeek = await holdRequests('**/api/proxy/xtream/*/catchup/**', [1]);
+    await page.evaluate(() => { void window.app.pages.watch.seekToContentTime(2000); });
+    await expect.poll(() => newerSeek.count).toBe(1);
+    await page.evaluate(() => {
+        window.app.pages.watch.pendingSessionTeardowns.clear();
+        window.__finishGapTeardown();
+    });
+    await expect.poll(async () => (await watchState()).time).toBeGreaterThanOrEqual(600);
+    await expect.poll(async () => (await watchState()).time).toBeLessThan(2000);
+    newerSeek.releases[1]();
+    // The remux starts at the whole minute before the requested position.
+    await expect.poll(async () => (await watchState()).time).toBeGreaterThanOrEqual(1980);
+    await page.waitForTimeout(1500);
+    expect((await watchState()).time).toBeGreaterThanOrEqual(1980);
+    await page.unroute('**/api/proxy/xtream/*/catchup/**');
+    await expect.poll(async () => (await watchState()).paused).toBe(false);
+
     // The end of the programme is requested just before its stop, which the
     // server accepts, instead of an empty range.
     await page.evaluate(() => window.app.pages.watch.seekToContentTime(3600));
