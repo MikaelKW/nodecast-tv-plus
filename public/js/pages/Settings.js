@@ -886,6 +886,11 @@ class SettingsPage {
         }
     }
 
+    loadUsersTab() {
+        this.loadUsers();
+        this.loadMfaRequirement();
+    }
+
     async loadMfaRequirement() {
         const toggle = document.getElementById('mfa-requirement-toggle');
         const status = document.getElementById('mfa-requirement-status');
@@ -1284,8 +1289,7 @@ class SettingsPage {
 
         // Load users when switching to users tab
         if (tabName === 'users') {
-            this.loadUsers();
-            this.loadMfaRequirement();
+            this.loadUsersTab();
         }
 
         if (tabName === 'about') {
@@ -1322,6 +1326,11 @@ class SettingsPage {
         }
         if (document.getElementById('tab-logs')?.classList.contains('active')) {
             this.authLogPanel.show();
+        }
+        // The users tab depends on the signed-in account's own security state,
+        // which can change on the Account page while Settings stays on this tab.
+        if (document.getElementById('tab-users')?.classList.contains('active')) {
+            this.loadUsersTab();
         }
 
         // Load sources when page is shown

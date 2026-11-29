@@ -278,6 +278,11 @@ test('setup, source import, EPG, navigation, and playback work together', async 
         appearance: customSubtitleAppearance
     });
 
+    // Without a second factor of their own, administrators cannot require one.
+    await page.locator('#users-tab').click();
+    await expect(page.locator('#mfa-requirement-status')).toContainText('Add a passkey or an authenticator app');
+    await expect(page.locator('#mfa-requirement-toggle')).toBeDisabled();
+
     await page.locator('#account-menu-trigger').click();
     await page.locator('#account-security-link').click();
     await expect(page).toHaveURL(/\/#account$/);
@@ -320,6 +325,13 @@ test('setup, source import, EPG, navigation, and playback work together', async 
     expect(await page.evaluate(() => Object.keys(localStorage).filter(key => /totp|factor|recovery/i.test(key)))).toEqual([]);
     await expect(page.locator('#totp-manual-secret')).toHaveCount(0);
     await expect(page.locator('#account-recovery-codes')).toHaveCount(0);
+
+    // Returning to Settings, which reopens on the users tab, reflects the new
+    // factor without switching tabs or reloading.
+    await page.locator('.nav-link[data-page="settings"]').click();
+    await expect(page.locator('#tab-users')).toHaveClass(/active/);
+    await expect(page.locator('#mfa-requirement-toggle')).toBeEnabled();
+    await expect(page.locator('#mfa-requirement-status')).toContainText('Not required.');
 
     await page.locator('#account-menu-trigger').click();
     await page.locator('#logout-btn').click();
