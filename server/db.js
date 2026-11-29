@@ -660,8 +660,13 @@ function createSecurityStateChangedError() {
   return error;
 }
 
-function createSecondFactorRequiredError() {
-  const error = new Error('Your administrator requires two-factor authentication. Add another passkey or an authenticator app before removing this one.');
+const SECOND_FACTOR_REQUIRED_MESSAGES = {
+  passkey: 'Your administrator requires two-factor authentication. Add another passkey or an authenticator app before removing this one.',
+  totp: 'Your administrator requires two-factor authentication. Replace your authenticator app, or add a passkey before disabling it.'
+};
+
+function createSecondFactorRequiredError(factor) {
+  const error = new Error(SECOND_FACTOR_REQUIRED_MESSAGES[factor]);
   error.code = 'SECOND_FACTOR_REQUIRED';
   error.statusCode = 409;
   return error;
@@ -672,20 +677,20 @@ function createSecondFactorRequiredError() {
 // two concurrent removals cannot together leave the account without a factor.
 // Routes run the same check before verifying credentials, so a refused
 // removal never consumes a one-time recovery code.
-function requireRemainingFactor(user, settings, remainsProtected, enforceable) {
+function requireRemainingFactor(user, settings, remainsProtected, enforceable, factor) {
   if (!enforceable || remainsProtected) return;
   if (settings?.requireLocalMfa !== true) return;
   if (!user.passwordHash || user.oidcId) return;
-  throw createSecondFactorRequiredError();
+  throw createSecondFactorRequiredError(factor);
 }
 
 function assertTotpRemovable(user, settings, enforceable) {
-  requireRemainingFactor(user, settings, userPasskeys(user).length > 0, enforceable);
+  requireRemainingFactor(user, settings, userPasskeys(user).length > 0, enforceable, 'totp');
 }
 
 function assertPasskeyRemovable(user, credentialId, settings, enforceable) {
   const remainsProtected = userPasskeys(user).some(passkey => passkey.id !== credentialId) || hasTotpFactor(user);
-  requireRemainingFactor(user, settings, remainsProtected, enforceable);
+  requireRemainingFactor(user, settings, remainsProtected, enforceable, 'passkey');
 }
 
 function createRequirementError(message, code) {

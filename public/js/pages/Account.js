@@ -83,7 +83,11 @@ class AccountPage {
         if (this.status.enabled) {
             this.setBadge(badge, 'Enabled', 'enabled');
             message.textContent = 'An authenticator-app code is accepted after your password.';
+            // Replacing in place keeps the account protected, so it stays
+            // available when the administrator requires two-factor
+            // authentication and disabling the only factor is refused.
             actions.append(
+                this.actionButton('Replace authenticator app', () => this.openEnrollment()),
                 this.actionButton('Disable two-factor authentication', () => this.openProtectedAction('disable'), 'btn-error')
             );
             return;
@@ -328,10 +332,16 @@ class AccountPage {
         const form = event.currentTarget;
         const submit = form.querySelector('[type="submit"]');
         this.setBusy(submit, true);
+        const replacing = Boolean(this.status?.enabled);
         try {
             const result = await API.twoFactor.confirm(document.getElementById('account-confirm-code').value);
             if (result.recoveryCodes?.length) {
                 this.showRecoveryCodes(result.recoveryCodes, 'Two-factor authentication is enabled');
+            } else if (replacing) {
+                this.showDone(
+                    'Authenticator app replaced',
+                    'Codes from the previous authenticator app no longer work. Your existing recovery codes remain valid.'
+                );
             } else {
                 this.showDone('Two-factor authentication is enabled', 'Your existing recovery codes remain valid.');
             }

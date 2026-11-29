@@ -363,6 +363,23 @@ async function testRequirement(secrets) {
             body: { password: passwords.Viewer, credentialType: 'recovery', credential: viewerCodes[0] }
         });
         assert.equal(reusedCode.response.status, 200, 'The recovery code from the refused removal still works.');
+        assert.match(removeOnly.payload.error, /Replace your authenticator app/);
+
+        // Losing the only authenticator app must not lock the account out of
+        // recovery: replacing it in place stays possible while removal is not,
+        // and the previous app's secret stops working.
+        const viewerRecoveryCodes = reusedCode.payload.recoveryCodes;
+        const totpBefore = (await readDatabase(dataDirectory)).users.find(user => user.username === 'Viewer').totp;
+        const replacementCodes = await enrollTotp(baseUrl, viewerJar, passwords.Viewer, {
+            credentialType: 'recovery',
+            credential: viewerRecoveryCodes[0]
+        });
+        assert.deepEqual(replacementCodes, [], 'Replacing the app keeps the existing recovery codes.');
+        const totpAfter = (await readDatabase(dataDirectory)).users.find(user => user.username === 'Viewer').totp;
+        assert.equal(totpAfter?.enabled, true);
+        assert.notEqual(totpAfter.encryptedSecret, totpBefore.encryptedSecret, 'The replacement stores a new secret.');
+        assert.equal(await enrollmentRequired(baseUrl, viewerJar), false);
+        await assertAllowed(baseUrl, viewerJar, '/api/settings');
 
         // The same for passkeys: one can be registered while restricted, the
         // last one cannot be removed, and it can be once another factor exists.

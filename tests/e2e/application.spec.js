@@ -609,11 +609,38 @@ test('setup, source import, EPG, navigation, and playback work together', async 
     }).generate());
     await requiredPage.getByRole('button', { name: 'Enable', exact: true }).click();
     await expect(requiredPage.locator('#account-recovery-codes')).toBeVisible();
+    const requiredRecoveryCodes = (await requiredPage.locator('#account-recovery-codes').textContent())
+        .split('\n').map(code => code.trim()).filter(Boolean);
     await requiredPage.getByRole('button', { name: 'I have saved them' }).click();
     await requiredPage.waitForFunction(() => window.app?.ready && window.app.enrollmentOnly !== true);
     await requiredPage.evaluate(() => window.app.ready);
     await expect(requiredPage.locator('#navbar-menu')).toBeVisible();
     await expect(requiredPage.locator('#page-mfa-onboarding')).not.toHaveClass(/active/);
+    // An account that lost its only authenticator app can replace it in
+    // place with a recovery code while the requirement refuses removal.
+    await requiredPage.locator('#account-menu-trigger').click();
+    await requiredPage.locator('#account-security-link').click();
+    await expect(requiredPage.locator('#page-account')).toHaveClass(/active/);
+    await requiredPage.getByRole('button', { name: 'Replace authenticator app' }).click();
+    await requiredPage.locator('#account-password').fill(requiredPassword);
+    await requiredPage.locator('#account-factor-type').selectOption('recovery');
+    await requiredPage.locator('#account-factor').fill(requiredRecoveryCodes[0]);
+    await requiredPage.locator('#account-enroll-start-form').getByRole('button', { name: 'Continue' }).click();
+    await expect(requiredPage.locator('#totp-qr-image')).toBeVisible();
+    const replacementSecret = await requiredPage.locator('#totp-manual-secret').textContent();
+    expect(replacementSecret).not.toBe(requiredSecret);
+    await requiredPage.locator('#account-confirm-code').fill(new OTPAuth.TOTP({
+        issuer: 'NodeCast TV Plus',
+        label: 'required-viewer',
+        algorithm: 'SHA1',
+        digits: 6,
+        period: 30,
+        secret: OTPAuth.Secret.fromBase32(replacementSecret)
+    }).generate());
+    await requiredPage.getByRole('button', { name: 'Enable', exact: true }).click();
+    await expect(requiredPage.getByRole('heading', { name: 'Authenticator app replaced' })).toBeVisible();
+    await requiredPage.getByRole('button', { name: 'Done', exact: true }).click();
+    await expect(requiredPage.locator('#two-factor-status-badge')).toHaveText('Enabled');
     await requiredContext.close();
 
     await setRequirement(false, adminRecoveryCodes[1]);
