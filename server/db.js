@@ -668,13 +668,24 @@ function createSecondFactorRequiredError() {
 }
 
 // While the administrator requires MFA, a local account cannot remove its
-// last second factor. This is checked inside the queued mutation, so two
-// concurrent removals cannot together leave the account without a factor.
-function requireRemainingFactor(user, db, remainsProtected, enforceable) {
+// last second factor. The mutations check this inside the queued update, so
+// two concurrent removals cannot together leave the account without a factor.
+// Routes run the same check before verifying credentials, so a refused
+// removal never consumes a one-time recovery code.
+function requireRemainingFactor(user, settings, remainsProtected, enforceable) {
   if (!enforceable || remainsProtected) return;
-  if (db?.settings?.requireLocalMfa !== true) return;
+  if (settings?.requireLocalMfa !== true) return;
   if (!user.passwordHash || user.oidcId) return;
   throw createSecondFactorRequiredError();
+}
+
+function assertTotpRemovable(user, settings, enforceable) {
+  requireRemainingFactor(user, settings, userPasskeys(user).length > 0, enforceable);
+}
+
+function assertPasskeyRemovable(user, credentialId, settings, enforceable) {
+  const remainsProtected = userPasskeys(user).some(passkey => passkey.id !== credentialId) || hasTotpFactor(user);
+  requireRemainingFactor(user, settings, remainsProtected, enforceable);
 }
 
 function createRequirementError(message, code) {
@@ -947,7 +958,7 @@ const users = {
     return mutateUserSecurity(id, (user, db) => {
       requireVerifiedAuthEpoch(user, expectedAuthEpoch);
       if (!user.totp && !user.totpPending) return { changed: false, result: false };
-      requireRemainingFactor(user, db, userPasskeys(user).length > 0, requirementEnforceable);
+      assertTotpRemovable(user, db.settings, requirementEnforceable);
       delete user.totp;
       delete user.totpPending;
       removeOrphanedRecoveryCodes(user);
@@ -1040,7 +1051,7 @@ const users = {
       const passkeys = userPasskeys(user);
       const remaining = passkeys.filter(passkey => passkey.id !== credentialId);
       if (remaining.length === passkeys.length) return { changed: false, result: null };
-      requireRemainingFactor(user, db, remaining.length > 0 || hasTotpFactor(user), requirementEnforceable);
+      assertPasskeyRemovable(user, credentialId, db.settings, requirementEnforceable);
       if (remaining.length > 0) user.passkeys = remaining;
       else delete user.passkeys;
       removeOrphanedRecoveryCodes(user);
@@ -1093,6 +1104,8 @@ module.exports = {
   normalizeLiveTvPreferences,
   normalizeLastLiveChannel,
   userSecurity: {
+    assertPasskeyRemovable,
+    assertTotpRemovable,
     authEpoch,
     hasSecondFactor,
     hasTotpFactor,

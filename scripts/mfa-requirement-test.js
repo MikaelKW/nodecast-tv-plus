@@ -344,6 +344,9 @@ async function testRequirement(secrets) {
         const viewerCodes = await enrollTotp(baseUrl, viewerJar, passwords.Viewer);
         assert.equal(await enrollmentRequired(baseUrl, viewerJar), false);
         await assertAllowed(baseUrl, viewerJar, '/api/settings');
+        const storedCodeCount = async username => (await readDatabase(dataDirectory)).users
+            .find(user => user.username === username).recoveryCodes?.hashes?.length;
+        const viewerCodeCount = await storedCodeCount('Viewer');
         const removeOnly = await request(baseUrl, '/api/auth/2fa/disable', {
             method: 'POST',
             jar: viewerJar,
@@ -352,6 +355,14 @@ async function testRequirement(secrets) {
         assert.equal(removeOnly.response.status, 409, JSON.stringify(removeOnly.payload));
         assert.equal(removeOnly.payload.code, 'SECOND_FACTOR_REQUIRED');
         assert.equal((await readDatabase(dataDirectory)).users.find(user => user.username === 'Viewer').totp?.enabled, true);
+        // A refused removal must not spend the recovery code it was given.
+        assert.equal(await storedCodeCount('Viewer'), viewerCodeCount, 'A refused removal keeps the recovery code.');
+        const reusedCode = await request(baseUrl, '/api/auth/2fa/recovery-codes', {
+            method: 'POST',
+            jar: viewerJar,
+            body: { password: passwords.Viewer, credentialType: 'recovery', credential: viewerCodes[0] }
+        });
+        assert.equal(reusedCode.response.status, 200, 'The recovery code from the refused removal still works.');
 
         // The same for passkeys: one can be registered while restricted, the
         // last one cannot be removed, and it can be once another factor exists.
@@ -362,6 +373,7 @@ async function testRequirement(secrets) {
         const passkeyCodes = passkey.recoveryCodes || [];
         assert.ok(passkeyCodes.length > 2, 'The first passkey creates recovery codes.');
         const passkeyRoute = `/api/auth/passkeys/${encodeURIComponent(passkey.passkey.id)}`;
+        const passkeyCodeCount = await storedCodeCount('PasskeyViewer');
         const removeLast = await request(baseUrl, passkeyRoute, {
             method: 'DELETE',
             jar: passkeyJar,
@@ -369,7 +381,9 @@ async function testRequirement(secrets) {
         });
         assert.equal(removeLast.response.status, 409, JSON.stringify(removeLast.payload));
         assert.equal(removeLast.payload.code, 'SECOND_FACTOR_REQUIRED');
-        await enrollTotp(baseUrl, passkeyJar, passwords.PasskeyViewer, { credentialType: 'recovery', credential: passkeyCodes[1] });
+        assert.equal(await storedCodeCount('PasskeyViewer'), passkeyCodeCount, 'A refused removal keeps the recovery code.');
+        // The code offered to the refused removal can still authorize enrollment.
+        await enrollTotp(baseUrl, passkeyJar, passwords.PasskeyViewer, { credentialType: 'recovery', credential: passkeyCodes[0] });
         const removeWithTotp = await request(baseUrl, passkeyRoute, {
             method: 'DELETE',
             jar: passkeyJar,
