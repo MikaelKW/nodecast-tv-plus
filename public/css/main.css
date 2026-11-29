@@ -6002,8 +6002,28 @@ kbd {
    First-run MFA Onboarding
    ===================================================== */
 body.mfa-onboarding-active .navbar-menu,
-body.mfa-onboarding-active .mobile-menu-toggle {
+body.mfa-onboarding-active .mobile-menu-toggle,
+body.mfa-enrollment-required .navbar-menu,
+body.mfa-enrollment-required .mobile-menu-toggle {
   display: none;
+}
+
+/* Required enrollment: Account security is the only page besides the prompt. */
+.account-required-notice {
+  margin: var(--space-md) 0;
+  padding: var(--space-md);
+  border: 1px solid var(--color-warning, #f59e0b);
+  border-radius: var(--radius-md, 8px);
+  background: color-mix(in srgb, var(--color-warning, #f59e0b) 12%, transparent);
+  color: var(--color-text-primary);
+}
+
+.mfa-requirement-card {
+  margin: var(--space-md) 0 var(--space-lg);
+}
+
+.mfa-requirement-card .setting-item {
+  margin-bottom: var(--space-xs);
 }
 
 .mfa-onboarding-page {

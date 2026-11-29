@@ -10,6 +10,7 @@ class AccountPage {
     }
 
     async show() {
+        document.getElementById('account-mfa-required')?.classList.toggle('hidden', this.app?.enrollmentOnly !== true);
         await this.loadStatus();
         if (this.methodChoiceOnNextShow) {
             this.methodChoiceOnNextShow = false;
@@ -523,6 +524,10 @@ class AccountPage {
             this.app.currentUser.twoFactorEnabled = Boolean(this.status.secondFactorEnabled);
             this.app.currentUser.totpEnabled = Boolean(this.status.enabled);
             this.app.currentUser.passkeyCount = this.status.passkeyCount || 0;
+        }
+        // Recovery codes stay on screen until Done; then the full app starts.
+        if (!keepFlow && this.app?.enrollmentOnly && this.status?.secondFactorEnabled) {
+            this.app.finishRequiredEnrollment();
         }
     }
 

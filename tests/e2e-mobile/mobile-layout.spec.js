@@ -1,5 +1,6 @@
 const crypto = require('node:crypto');
 const { test, expect, devices } = require('@playwright/test');
+const OTPAuth = require('otpauth');
 
 const fixtureBaseUrl = 'http://127.0.0.1:3211';
 
@@ -186,6 +187,124 @@ test('mobile Safari can reach page content in portrait and landscape', async ({ 
     await expect(laterViewerDevice.viewerPage.locator('#page-mfa-onboarding')).not.toHaveClass(/active/);
     expect(await laterViewerDevice.viewerPage.evaluate(() => window.app.currentUser.mfaOnboardingPending)).toBe(false);
     await laterViewerDevice.context.close();
+
+    // Requiring two-factor authentication: the setting fits on a phone, and a
+    // new account sees the prompt without Skip in both orientations. A second
+    // administrator with an authenticator app changes the setting, so the
+    // account checks further below still start without a second factor.
+    const securityAdminPassword = crypto.randomBytes(24).toString('base64url');
+    const securityAdmin = await page.request.post('/api/auth/users', {
+        data: {
+            username: 'mobile-security-admin',
+            password: securityAdminPassword,
+            passwordConfirmation: securityAdminPassword,
+            role: 'admin'
+        }
+    });
+    expect(securityAdmin.status()).toBe(201);
+    const adminContext = await page.context().browser().newContext({
+        ...devices['iPhone 17 Pro'],
+        baseURL: new URL(page.url()).origin
+    });
+    const adminPage = await adminContext.newPage();
+    const adminLogin = await adminPage.request.post('/api/auth/login', {
+        data: { username: 'mobile-security-admin', password: securityAdminPassword }
+    });
+    expect(adminLogin.status()).toBe(200);
+    const enrollment = await adminPage.request.post('/api/auth/2fa/enroll', { data: { password: securityAdminPassword } });
+    expect(enrollment.status()).toBe(200);
+    const adminSecret = (await enrollment.json()).manualSecret;
+    const confirmed = await adminPage.request.post('/api/auth/2fa/confirm', {
+        data: {
+            code: new OTPAuth.TOTP({
+                issuer: 'NodeCast TV Plus',
+                label: 'mobile-admin',
+                algorithm: 'SHA1',
+                digits: 6,
+                period: 30,
+                secret: OTPAuth.Secret.fromBase32(adminSecret)
+            }).generate()
+        }
+    });
+    expect(confirmed.status()).toBe(200);
+    const adminRecoveryCodes = (await confirmed.json()).recoveryCodes;
+    await adminPage.goto('/');
+    await adminPage.waitForFunction(() => window.app?.ready);
+    await adminPage.evaluate(() => window.app.ready);
+    await adminPage.evaluate(() => window.app.navigateTo('settings'));
+    await adminPage.locator('#users-tab').click();
+    await expect(adminPage.locator('#mfa-requirement-card')).toBeVisible();
+    await expect(adminPage.locator('#mfa-requirement-toggle')).toBeEnabled();
+    const requirementBox = await adminPage.locator('#mfa-requirement-card').boundingBox();
+    expect(requirementBox.x).toBeGreaterThanOrEqual(0);
+    expect(requirementBox.x + requirementBox.width).toBeLessThanOrEqual(402);
+    await adminPage.locator('#mfa-requirement-card .setting-toggle').click();
+    const requireDialog = adminPage.getByRole('dialog', { name: 'Require two-factor authentication' });
+    await expect(requireDialog).toBeVisible();
+    await requireDialog.locator('#mfa-requirement-password').fill(securityAdminPassword);
+    await requireDialog.locator('#mfa-requirement-factor-type').selectOption('recovery');
+    await requireDialog.locator('#mfa-requirement-factor').fill(adminRecoveryCodes[0]);
+    await requireDialog.getByRole('button', { name: 'Require 2FA' }).click();
+    await expect(requireDialog).toBeHidden();
+    await expect(adminPage.locator('#mfa-requirement-toggle')).toBeChecked();
+    await expect(adminPage.locator('#mfa-requirement-status')).toContainText('Required.');
+
+    const requiredPassword = crypto.randomBytes(24).toString('base64url');
+    const requiredViewer = await adminPage.request.post('/api/auth/users', {
+        data: {
+            username: 'mobile-required-viewer',
+            password: requiredPassword,
+            passwordConfirmation: requiredPassword,
+            role: 'viewer'
+        }
+    });
+    expect(requiredViewer.status()).toBe(201);
+    const requiredContext = await page.context().browser().newContext({
+        ...devices['iPhone 17 Pro'],
+        baseURL: new URL(page.url()).origin
+    });
+    const requiredPage = await requiredContext.newPage();
+    await requiredPage.goto('/login.html');
+    await requiredPage.locator('#username').fill('mobile-required-viewer');
+    await requiredPage.locator('#password').fill(requiredPassword);
+    await requiredPage.getByRole('button', { name: 'Sign In', exact: true }).click();
+    await requiredPage.waitForURL(url => !url.pathname.endsWith('/login.html'));
+    await requiredPage.waitForFunction(() => window.app?.enrollmentOnly === true);
+    await expect(requiredPage).toHaveURL(/\/#mfa-onboarding$/);
+    await expect(requiredPage.locator('.mfa-onboarding-eyebrow')).toHaveText('Required by your administrator');
+    await expect(requiredPage.locator('#mfa-onboarding-skip')).toBeHidden();
+    await expect(requiredPage.locator('#mobile-menu-toggle')).toBeHidden();
+    await scrollToBottom(requiredPage, '#page-mfa-onboarding');
+    await expect(requiredPage.locator('#mfa-onboarding-required-note')).toBeInViewport();
+    await requiredPage.setViewportSize({ width: 874, height: 402 });
+    await scrollToBottom(requiredPage, '#page-mfa-onboarding');
+    await expectInsideScroller(requiredPage, '#mfa-onboarding-continue', '#page-mfa-onboarding');
+    await requiredPage.getByRole('button', { name: 'Continue', exact: true }).click();
+    await expect(requiredPage).toHaveURL(/\/#account$/);
+    await expect(requiredPage.locator('#account-mfa-required')).toBeVisible();
+    await requiredPage.setViewportSize({ width: 402, height: 874 });
+    await expect(requiredPage.locator('#account-mfa-required')).toBeInViewport();
+    await expect(requiredPage.getByRole('button', { name: 'Enable two-factor authentication' })).toBeVisible();
+    await requiredContext.close();
+
+    // The first administrator has no second factor and still has the full
+    // application open: its next refused request reloads it into enrollment.
+    await page.evaluate(() => API.sources.getAll().catch(() => null));
+    await page.waitForFunction(() => window.app?.enrollmentOnly === true);
+    await expect(page).toHaveURL(/#mfa-onboarding$/);
+    await expect(page.locator('#mfa-onboarding-skip')).toBeHidden();
+
+    const turnedOff = await adminPage.request.put('/api/auth/2fa/requirement', {
+        data: { required: false, password: securityAdminPassword, credentialType: 'recovery', credential: adminRecoveryCodes[1] }
+    });
+    expect(turnedOff.status()).toBe(200);
+    await adminContext.close();
+    // With the requirement off the first administrator gets the full
+    // application again after a reload.
+    await page.reload();
+    await page.waitForFunction(() => window.app?.ready);
+    await page.evaluate(() => window.app.ready);
+    expect(await page.evaluate(() => window.app.enrollmentOnly === true)).toBe(false);
 
     const seriesSource = await page.evaluate(async values => {
         const response = await fetch('/api/sources', {

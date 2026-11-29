@@ -73,6 +73,9 @@ async function checkHealth() {
 // Default settings
 function getDefaultSettings() {
   return {
+    // Require local accounts to add a passkey or authenticator app. Changed
+    // only through the dedicated administrator endpoint, never the generic one.
+    requireLocalMfa: false,
     arrowKeysChangeChannel: true,
     overlayDuration: 5,
     defaultVolume: 80,
@@ -473,6 +476,8 @@ const settings = {
       if (Object.prototype.hasOwnProperty.call(updates, 'automaticUpdateChecks')) {
         updates.automaticUpdateChecks = updates.automaticUpdateChecks === true;
       }
+      // The MFA requirement has its own endpoint with lockout safeguards.
+      delete updates.requireLocalMfa;
       for (const key of ['authLogRetentionDays', 'authLogMaxEntries']) {
         if (Object.prototype.hasOwnProperty.call(updates, key)) {
           updates[key] = normalizeAuthLogSettings({ ...db.settings, ...updates })[key];
@@ -497,8 +502,44 @@ const settings = {
 
   async reset() {
     return mutateDb(db => {
-      db.settings = getDefaultSettings();
+      // Resetting preferences never silently lifts a security requirement.
+      const requireLocalMfa = db.settings?.requireLocalMfa === true;
+      db.settings = { ...getDefaultSettings(), requireLocalMfa };
       return { result: db.settings };
+    });
+  },
+
+  /**
+   * Turn the local-account MFA requirement on or off. Turning it on needs at
+   * least one available method, and the administrator making the change must
+   * already have a second factor, so the change never shuts its author out.
+   * The administrator's security state must still be the one they verified.
+   */
+  async setLocalMfaRequired(required, { actorId, actorAuthEpoch, methodsAvailable = false } = {}) {
+    return mutateDb(db => {
+      const enable = required === true;
+      if (enable) {
+        if (!methodsAvailable) {
+          throw createRequirementError(
+            'Two-factor authentication cannot be required because no method is available on this server. Configure TOTP_ENCRYPTION_KEY or passkeys first.',
+            'MFA_METHODS_UNAVAILABLE'
+          );
+        }
+      }
+      const actor = db.users.find(candidate => candidate.id === actorId);
+      if (!actor) throw createSecurityStateChangedError();
+      requireVerifiedAuthEpoch(actor, actorAuthEpoch);
+      if (enable) {
+        if (!hasSecondFactor(actor)) {
+          throw createRequirementError(
+            'Add a passkey or an authenticator app to your own account before requiring two-factor authentication.',
+            'ADMIN_SECOND_FACTOR_REQUIRED'
+          );
+        }
+      }
+      const changed = (db.settings?.requireLocalMfa === true) !== enable;
+      db.settings = { ...db.settings, requireLocalMfa: enable };
+      return { changed, result: { required: enable } };
     });
   }
 };
@@ -615,6 +656,30 @@ function requireVerifiedAuthEpoch(user, expectedAuthEpoch) {
 function createSecurityStateChangedError() {
   const error = new Error('Account security changed. Start again.');
   error.code = 'SECURITY_STATE_CHANGED';
+  error.statusCode = 409;
+  return error;
+}
+
+function createSecondFactorRequiredError() {
+  const error = new Error('Your administrator requires two-factor authentication. Add another passkey or an authenticator app before removing this one.');
+  error.code = 'SECOND_FACTOR_REQUIRED';
+  error.statusCode = 409;
+  return error;
+}
+
+// While the administrator requires MFA, a local account cannot remove its
+// last second factor. This is checked inside the queued mutation, so two
+// concurrent removals cannot together leave the account without a factor.
+function requireRemainingFactor(user, db, remainsProtected, enforceable) {
+  if (!enforceable || remainsProtected) return;
+  if (db?.settings?.requireLocalMfa !== true) return;
+  if (!user.passwordHash || user.oidcId) return;
+  throw createSecondFactorRequiredError();
+}
+
+function createRequirementError(message, code) {
+  const error = new Error(message);
+  error.code = code;
   error.statusCode = 409;
   return error;
 }
@@ -878,10 +943,11 @@ const users = {
    * Remove the authenticator app. Recovery codes stay valid while passkeys
    * remain and are removed with the last second factor.
    */
-  async disableTotp(id, { expectedAuthEpoch } = {}) {
-    return mutateUserSecurity(id, user => {
+  async disableTotp(id, { expectedAuthEpoch, requirementEnforceable = false } = {}) {
+    return mutateUserSecurity(id, (user, db) => {
       requireVerifiedAuthEpoch(user, expectedAuthEpoch);
       if (!user.totp && !user.totpPending) return { changed: false, result: false };
+      requireRemainingFactor(user, db, userPasskeys(user).length > 0, requirementEnforceable);
       delete user.totp;
       delete user.totpPending;
       removeOrphanedRecoveryCodes(user);
@@ -968,12 +1034,13 @@ const users = {
     });
   },
 
-  async removePasskey(id, credentialId, { expectedAuthEpoch } = {}) {
-    return mutateUserSecurity(id, user => {
+  async removePasskey(id, credentialId, { expectedAuthEpoch, requirementEnforceable = false } = {}) {
+    return mutateUserSecurity(id, (user, db) => {
       requireVerifiedAuthEpoch(user, expectedAuthEpoch);
       const passkeys = userPasskeys(user);
       const remaining = passkeys.filter(passkey => passkey.id !== credentialId);
       if (remaining.length === passkeys.length) return { changed: false, result: null };
+      requireRemainingFactor(user, db, remaining.length > 0 || hasTotpFactor(user), requirementEnforceable);
       if (remaining.length > 0) user.passkeys = remaining;
       else delete user.passkeys;
       removeOrphanedRecoveryCodes(user);

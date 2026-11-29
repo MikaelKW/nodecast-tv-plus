@@ -7,6 +7,7 @@ const authenticationConfig = require('../config/authentication');
 const { requestBasePath, withBasePath } = require('../config/basePath');
 const twoFactorAuth = require('../services/twoFactorAuth');
 const mfaOnboarding = require('../services/mfaOnboarding');
+const mfaRequirement = require('../services/mfaRequirement');
 const authAudit = require('../services/authAudit');
 const { normalizePreferences } = require('../../public/js/components/SubtitlePreferences');
 const {
@@ -68,8 +69,21 @@ auth.configureLocalStrategy(
 );
 
 auth.configureJwtStrategy(
-    async (id) => await db.users.getById(id)
+    async (id) => await db.users.getById(id),
+    {
+        describeAccess: async user => ({
+            mfaEnrollmentRequired: await mfaRequirement.isEnrollmentRequired(user)
+        })
+    }
 );
+auth.setAccessPolicy(mfaRequirement.accessPolicy);
+
+async function ownAccount(user) {
+    return {
+        ...mfaOnboarding.toOwnAccount(user),
+        mfaEnrollmentRequired: await mfaRequirement.isEnrollmentRequired(user)
+    };
+}
 
 // Configure Passport session serialization (required for OIDC)
 auth.configureSessionSerialization(
@@ -391,7 +405,7 @@ router.get('/session', limitSessionStatus, (req, res, next) => {
             // Preserve migration from legacy browser-stored bearer tokens.
             const bearerToken = bearerTokenFromHeader(req.get('authorization'));
             if (bearerToken) auth.setAuthCookie(req, res, bearerToken);
-            return res.json({ authenticated: true, user: mfaOnboarding.toOwnAccount(user) });
+            return res.json({ authenticated: true, user: await ownAccount(user) });
         } catch (error) {
             return next(error);
         }
@@ -416,7 +430,7 @@ router.get('/me', auth.requireAuth, async (req, res) => {
             auth.setAuthCookie(req, res, bearerToken);
         }
 
-        res.json(mfaOnboarding.toOwnAccount(user));
+        res.json(await ownAccount(user));
     } catch (err) {
         console.error('Error in /me:', err);
         res.status(500).json({ error: 'Server error' });

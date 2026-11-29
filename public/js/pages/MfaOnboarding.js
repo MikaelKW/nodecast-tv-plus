@@ -17,8 +17,20 @@ class MfaOnboardingPage {
     }
 
     show() {
+        this.applyRequirement(this.app.enrollmentOnly === true);
         document.body.classList.add('mfa-onboarding-active');
         document.getElementById('mfa-onboarding-heading')?.focus({ preventScroll: true });
+    }
+
+    // When the administrator requires MFA the prompt cannot be skipped.
+    applyRequirement(required) {
+        this.page?.classList.toggle('mfa-onboarding-required', required);
+        document.getElementById('mfa-onboarding-skip')?.classList.toggle('hidden', required);
+        const eyebrow = document.querySelector('#page-mfa-onboarding .mfa-onboarding-eyebrow');
+        if (eyebrow) eyebrow.textContent = required ? 'Required by your administrator' : 'One more security step';
+        document.getElementById('mfa-onboarding-required-note')?.classList.toggle('hidden', !required);
+        document.querySelectorAll('#page-mfa-onboarding .mfa-onboarding-optional')
+            .forEach(element => element.classList.toggle('hidden', required));
     }
 
     hide() {
@@ -53,7 +65,7 @@ class MfaOnboardingPage {
     }
 
     openSkipDialog() {
-        if (!this.dialog) return;
+        if (!this.dialog || this.app.enrollmentOnly) return;
         this.dialog.classList.remove('hidden');
         document.getElementById('mfa-onboarding-skip-confirm')?.focus();
     }

@@ -247,3 +247,128 @@ test('new local accounts choose a passkey or an authenticator app from the MFA p
 
     expect(browserErrors).toEqual([]);
 });
+
+async function setRequirementFromSettings(page, required) {
+    await page.goto('./');
+    await page.locator('.nav-link[data-page="settings"]').click();
+    await page.locator('#users-tab').click();
+    const toggle = page.locator('#mfa-requirement-toggle');
+    await expect(toggle).toBeEnabled();
+    await expect(toggle).toBeChecked({ checked: !required });
+    await page.locator('#mfa-requirement-card .setting-toggle').click();
+    const dialog = page.getByRole('dialog', {
+        name: required ? 'Require two-factor authentication' : 'Stop requiring two-factor authentication'
+    });
+    await expect(dialog).toBeVisible();
+    await dialog.locator('#mfa-requirement-password').fill(adminPassword);
+    // The administrator's passkey is offered first and verified by the
+    // virtual authenticator.
+    await expect(dialog.locator('#mfa-requirement-factor-type')).toHaveValue('passkey');
+    await dialog.getByRole('button', { name: required ? 'Require 2FA' : 'Stop requiring 2FA' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(toggle).toBeChecked({ checked: required });
+}
+
+// Runs after the tests above, which leave passkey-admin without second factors.
+test('administrators can require two-factor authentication for local accounts', async ({ page, browser, baseURL }) => {
+    const browserErrors = [];
+    page.on('pageerror', error => browserErrors.push(error.message));
+
+    await signInWithPassword(page, 'passkey-admin', adminPassword);
+    await addVirtualAuthenticator(page);
+
+    // Without a second factor of their own, administrators cannot turn it on.
+    await page.goto('./');
+    await page.locator('.nav-link[data-page="settings"]').click();
+    await page.locator('#users-tab').click();
+    await expect(page.locator('#mfa-requirement-toggle')).toBeDisabled();
+    await expect(page.locator('#mfa-requirement-toggle')).not.toBeChecked();
+    await expect(page.locator('#mfa-requirement-status')).toContainText('to your own account');
+
+    await openAccountSecurity(page);
+    await page.getByRole('button', { name: 'Add a passkey' }).click();
+    await page.locator('#account-passkey-name').fill('Admin laptop');
+    await page.locator('#account-password').fill(adminPassword);
+    await page.locator('#account-passkey-add-form').getByRole('button', { name: 'Continue' }).click();
+    await expect(page.locator('#account-recovery-codes')).toBeVisible();
+    await page.getByRole('button', { name: 'I have saved them' }).click();
+    await expect(page.locator('#passkeys-status-badge')).toHaveText('1 passkey');
+
+    await setRequirementFromSettings(page, true);
+    await expect(page.locator('#mfa-requirement-status')).toContainText('Required.');
+
+    const password = crypto.randomBytes(24).toString('base64url');
+    const created = await page.request.post('api/auth/users', {
+        data: { username: 'required-viewer', password, passwordConfirmation: password, role: 'viewer' }
+    });
+    expect(created.status()).toBe(201);
+
+    const context = await browser.newContext({ baseURL });
+    const viewerPage = await context.newPage();
+    viewerPage.on('pageerror', error => browserErrors.push(error.message));
+    await viewerPage.goto('login.html');
+    await viewerPage.locator('#username').fill('required-viewer');
+    await viewerPage.locator('#password').fill(password);
+    await viewerPage.getByRole('button', { name: 'Sign In', exact: true }).click();
+    await viewerPage.waitForURL(url => !url.pathname.endsWith('/login.html'));
+    await viewerPage.waitForFunction(() => window.app?.enrollmentOnly === true);
+
+    // The prompt cannot be skipped, the navigation is hidden, other pages
+    // lead back to it, and the server refuses other requests.
+    await expect(viewerPage).toHaveURL(/\/nodecast\/#mfa-onboarding$/);
+    await expect(viewerPage.locator('.mfa-onboarding-eyebrow')).toHaveText('Required by your administrator');
+    await expect(viewerPage.locator('#mfa-onboarding-required-note')).toBeVisible();
+    await expect(viewerPage.getByRole('button', { name: 'Skip for now' })).toBeHidden();
+    await expect(viewerPage.getByText('MFA is recommended but optional.')).toBeHidden();
+    await expect(viewerPage.locator('#navbar-menu')).toBeHidden();
+    await viewerPage.evaluate(() => window.app.navigateTo('settings'));
+    await expect(viewerPage.locator('#page-mfa-onboarding')).toHaveClass(/active/);
+    await expect(viewerPage.locator('#page-settings')).not.toHaveClass(/active/);
+    const refused = await viewerPage.evaluate(async () => {
+        const response = await fetch(NodeCastUrl.resolve('/api/sources'));
+        return { status: response.status, body: await response.json() };
+    });
+    expect(refused).toEqual({
+        status: 403,
+        body: {
+            code: 'MFA_ENROLLMENT_REQUIRED',
+            error: 'Your administrator requires two-factor authentication. Add a passkey or an authenticator app to continue.'
+        }
+    });
+
+    await viewerPage.getByRole('button', { name: 'Continue', exact: true }).click();
+    await expect(viewerPage).toHaveURL(/#account$/);
+    await expect(viewerPage.locator('#account-mfa-required')).toBeVisible();
+    await expect(viewerPage.getByRole('button', { name: 'Add a passkey' })).toBeFocused();
+
+    // Adding a passkey finishes enrollment; after the recovery codes are
+    // saved the full application starts.
+    await addVirtualAuthenticator(viewerPage);
+    await viewerPage.getByRole('button', { name: 'Add a passkey' }).click();
+    await viewerPage.locator('#account-passkey-name').fill('Viewer phone');
+    await viewerPage.locator('#account-password').fill(password);
+    await viewerPage.locator('#account-passkey-add-form').getByRole('button', { name: 'Continue' }).click();
+    await expect(viewerPage.locator('#account-recovery-codes')).toBeVisible();
+    await viewerPage.getByRole('button', { name: 'I have saved them' }).click();
+    await viewerPage.waitForFunction(() => window.app?.ready && window.app.enrollmentOnly !== true);
+    await viewerPage.evaluate(() => window.app.ready);
+    await expect.poll(() => viewerPage.evaluate(() => window.app.currentUser.mfaEnrollmentRequired)).toBe(false);
+    await expect(viewerPage.locator('#page-mfa-onboarding')).not.toHaveClass(/active/);
+    await expect(viewerPage.locator('#navbar-menu')).toBeVisible();
+
+    // The last passkey cannot be removed while the requirement applies.
+    await viewerPage.locator('#account-menu-trigger').click();
+    await viewerPage.locator('#account-security-link').click();
+    await expect(viewerPage.locator('#account-mfa-required')).toBeHidden();
+    await viewerPage.locator('.passkey-item').getByRole('button', { name: 'Remove' }).click();
+    await viewerPage.locator('#account-password').fill(password);
+    await viewerPage.getByRole('button', { name: 'Remove passkey' }).click();
+    await expect(viewerPage.locator('.account-flow-error')).toContainText('requires two-factor authentication');
+    await expect(viewerPage.locator('#passkeys-status-badge')).toHaveText('1 passkey');
+    await context.close();
+
+    await setRequirementFromSettings(page, false);
+    await expect(page.locator('#mfa-requirement-status')).toContainText('Not required.');
+
+    expect(browserErrors).toEqual([]);
+});

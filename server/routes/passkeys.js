@@ -9,6 +9,7 @@ const recoveryCodes = require('../services/recoveryCodes');
 const passkeyService = require('../services/passkeyService');
 const twoFactorAuth = require('../services/twoFactorAuth');
 const authAudit = require('../services/authAudit');
+const mfaRequirement = require('../services/mfaRequirement');
 const { passwordIpLimiter } = require('../services/authRateLimiter');
 const {
     createSecurityRequestLimiter,
@@ -187,7 +188,8 @@ router.delete('/:credentialId', limitSecurityRequests, auth.requireAuth, async (
         if (!await verifyExistingFactor(req, res, user)) return;
 
         const removed = await db.users.removePasskey(user.id, req.params.credentialId, {
-            expectedAuthEpoch: verifiedAuthEpoch
+            expectedAuthEpoch: verifiedAuthEpoch,
+            requirementEnforceable: mfaRequirement.methodsAvailable()
         });
         if (!removed) return res.status(404).json({ error: 'Passkey not found.' });
         passkeyService.revokeUserChallenges(user.id);
