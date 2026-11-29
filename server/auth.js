@@ -348,14 +348,15 @@ function setAccessPolicy(policy) {
     accessPolicy = typeof policy === 'function' ? policy : null;
 }
 
-function requireAuth(req, res, next) {
-    authenticateJwt(req, res, error => {
-        if (error) return next(error);
-        const denial = accessPolicy ? accessPolicy(req) : null;
-        if (!denial) return next();
-        return res.status(denial.status).json(denial.body);
-    });
+function enforceAccessPolicy(req, res, next) {
+    const denial = accessPolicy ? accessPolicy(req) : null;
+    if (!denial) return next();
+    return res.status(denial.status).json(denial.body);
 }
+
+// Express accepts an array wherever a middleware is expected, so routes keep
+// using requireAuth as before: Passport authenticates, then the policy runs.
+const requireAuth = Object.freeze([authenticateJwt, enforceAccessPolicy]);
 
 /**
  * Middleware: Require admin role
