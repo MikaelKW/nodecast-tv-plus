@@ -10,7 +10,7 @@ const passkeyService = require('../services/passkeyService');
 const twoFactorAuth = require('../services/twoFactorAuth');
 const authAudit = require('../services/authAudit');
 const mfaRequirement = require('../services/mfaRequirement');
-const { passwordIpLimiter } = require('../services/authRateLimiter');
+const { passwordIpLimiter, signInAddressKeys } = require('../services/authRateLimiter');
 const {
     createSecurityRequestLimiter,
     enforceLimiter,
@@ -56,7 +56,9 @@ function auditPasswordless(context, entry) {
 }
 
 function signInIpKey(req) {
-    return `passkey:${req.socket?.remoteAddress || 'unknown'}`;
+    // Keep passwordless attempts separate from password attempts while using
+    // the same normalized address and explicit proxy-trust policy.
+    return `passkey:${signInAddressKeys(req).client}`;
 }
 
 /**

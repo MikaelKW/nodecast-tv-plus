@@ -291,6 +291,10 @@ APP_ORIGIN=https://tv.example.com
 
 `APP_ORIGIN` fixes the same-origin check for local sign-in. HLS playlists rewritten by the backend proxy use root-relative URLs, so stream requests inherit the page scheme and work over HTTP and HTTPS alike. For advanced topologies, `TRUST_PROXY` overrides which proxy hops are trusted: `false` disables header trust, a number from 0 to 10 sets the maximum proxy hop count, and a comma-separated subnet list names trusted hops explicitly. The value `true` is rejected and falls back to the default private-network list.
 
+Password and passwordless passkey sign-in use the same address policy, with separate failed-attempt allowances. Forwarded client addresses are used only with an explicit `TRUST_PROXY` configuration that differs from the default private-network list and is not `false` or `0`. An omitted setting or `true` keeps that default connecting-address policy for these limits. IPv4-mapped addresses are normalized to IPv4, and IPv6 addresses in one `/56` share an allowance. A separate password allowance caps failures for one account across clients of the same proxy at 25 per 15 minutes; a successful sign-in does not clear that shared count.
+
+For per-client sign-in allowances behind a reverse proxy, configure only verified proxy hops. Prefer a stable proxy address, or a dedicated proxy-only network range if container addresses change on recreation. A general LAN/Docker subnet or a gateway address shared with direct connections is not a proxy-only boundary. This topology requires access to NodeCast's backend port to be restricted to the proxy, and the proxy must replace incoming forwarding headers with the client information it verifies. Trusting a hop count requires the same controlled network path, including any shorter routes. The password account cap is not a replacement for these deployment boundaries. The address that delivered a request in Settings > Logs helps identify the path, but that address alone does not establish that it is safe to trust.
+
 When publishing at a subpath such as `https://tv.example.com/nodecast/`:
 
 ```env
