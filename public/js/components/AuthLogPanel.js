@@ -11,10 +11,13 @@ class AuthLogPanel {
         method: {
             password: 'Password',
             sso: 'Single sign-on',
+            passkey: 'Passkey',
             'password+totp': 'Password + authenticator',
             'password+recovery_code': 'Password + recovery code',
+            'password+passkey': 'Password + passkey',
             'sso+totp': 'Single sign-on + authenticator',
-            'sso+recovery_code': 'Single sign-on + recovery code'
+            'sso+recovery_code': 'Single sign-on + recovery code',
+            'sso+passkey': 'Single sign-on + passkey'
         }
     });
 

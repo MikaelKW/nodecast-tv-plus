@@ -64,6 +64,35 @@ function testMatchesViewerFilters() {
     } finally { f.database.close(); }
 }
 
+function testPasskeyMethodsMatchViewer() {
+    const f = fixture();
+    try {
+        // Every sign-in method the log accepts, including the passkey methods,
+        // can be exported and filtered exactly like the viewer.
+        service.METHODS.forEach((method, index) => {
+            f.audit.record({ event: 'sign_in', outcome: 'success', method,
+                user: { id: index + 1, username: `user-${index}` }, context: { ip: `192.168.1.${index + 1}` } });
+            f.advance(1000);
+        });
+        f.audit.record({ event: 'sign_in', outcome: 'failure', method: 'passkey', reason: 'invalid_passkey',
+            context: { ip: '203.0.113.9' } });
+        for (const method of ['passkey', 'password+passkey', 'sso+passkey']) {
+            assert.ok(service.METHODS.includes(method), `${method} is an accepted method.`);
+        }
+        for (const method of service.METHODS) {
+            const viewer = f.audit.query({ method, pageSize: 100 });
+            const exported = f.audit.exportEntries({ method });
+            assert.ok(exported.count >= 1, `${method} entries are exported.`);
+            assert.equal(exported.filters.method, method);
+            assert.deepEqual(exported.entries, viewer.entries, `Export must match the viewer for method ${method}`);
+            assert.ok(exported.entries.every(entry => entry.method === method));
+        }
+        const failed = f.audit.exportEntries({ method: 'passkey', outcome: 'failure' });
+        assert.equal(failed.count, 1);
+        assert.equal(failed.entries[0].reason, 'invalid_passkey');
+    } finally { f.database.close(); }
+}
+
 function testFormatAndTimestamps() {
     const f = fixture();
     try {
@@ -417,6 +446,7 @@ async function testServerExport() {
 
 async function run() {
     testMatchesViewerFilters();
+    testPasskeyMethodsMatchViewer();
     testFormatAndTimestamps();
     testSummaryRowsKeepTheirCounts();
     testExportDoesNotWrite();

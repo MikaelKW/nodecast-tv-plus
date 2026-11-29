@@ -2,7 +2,7 @@
 
 Administrators can browse the sign-in log in **Settings > Logs**. It records successful and failed sign-ins, first-factor handoffs to two-factor verification, authenticated sign-outs and initial setup. A completed sign-in is recorded only after all required factors succeed.
 
-Password, verification-code and recovery-code fields, session cookies and authentication tokens are excluded from recording. Attempted usernames are recorded with character and length limits and can contain sensitive information accidentally entered in that field. Account names, addresses and client details remain personal data. The sign-in log is separate from the sanitized Diagnostics support snapshot.
+Password, verification-code and recovery-code fields, passkey responses, session cookies and authentication tokens are excluded from recording. Attempted usernames are recorded with character and length limits and can contain sensitive information accidentally entered in that field. Account names, addresses and client details remain personal data. The sign-in log is separate from the sanitized Diagnostics support snapshot.
 
 ## Storage allowances
 
