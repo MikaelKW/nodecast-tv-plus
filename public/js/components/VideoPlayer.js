@@ -775,7 +775,7 @@ class VideoPlayer {
      */
     trackSessionStart(attempt) {
         const settled = attempt.then(() => {}, () => {});
-        this.pendingSessionStarts.add(settled);
+        (this.pendingSessionStarts ||= new Set()).add(settled);
         settled.finally(() => this.pendingSessionStarts.delete(settled));
         return attempt;
     }
@@ -915,7 +915,7 @@ class VideoPlayer {
             console.log('[Player] Stopping transcode session:', sessionId);
             const teardown = fetch(NodeCastUrl.resolve(`/api/transcode/${sessionId}`), { method: 'DELETE' })
                 .catch(err => console.error('Failed to stop session:', err));
-            this.pendingSessionTeardowns.add(teardown);
+            (this.pendingSessionTeardowns ||= new Set()).add(teardown);
             try {
                 await teardown;
             } finally {

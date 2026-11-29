@@ -663,7 +663,7 @@ class WatchPage {
      */
     trackSessionStart(attempt) {
         const settled = attempt.then(() => {}, () => {});
-        this.pendingSessionStarts.add(settled);
+        (this.pendingSessionStarts ||= new Set()).add(settled);
         settled.finally(() => this.pendingSessionStarts.delete(settled));
         return attempt;
     }
@@ -755,7 +755,7 @@ class WatchPage {
                 .catch(err => console.error('Failed to stop session:', err));
             // Callers that find no session must still be able to wait for
             // one whose deletion another caller started.
-            this.pendingSessionTeardowns.add(teardown);
+            (this.pendingSessionTeardowns ||= new Set()).add(teardown);
             try {
                 await teardown;
             } finally {
@@ -3305,7 +3305,7 @@ class WatchPage {
                 this.stopTranscodeSession(),
                 livePlayer?.stopTranscodeSession?.(),
                 // Deletions started earlier, by an overlapping seek or a stop.
-                ...this.pendingSessionTeardowns,
+                ...(this.pendingSessionTeardowns || []),
                 ...(livePlayer?.pendingSessionTeardowns || [])
             ]);
         };
@@ -3314,7 +3314,7 @@ class WatchPage {
         // provider connection: wait for it, then close what it opened. A
         // superseded start deletes its own session before it settles.
         for (let round = 0; round < 5; round++) {
-            const starts = [...this.pendingSessionStarts, ...(livePlayer?.pendingSessionStarts || [])];
+            const starts = [...(this.pendingSessionStarts || []), ...(livePlayer?.pendingSessionStarts || [])];
             if (starts.length === 0) break;
             await Promise.all(starts);
             await release();
