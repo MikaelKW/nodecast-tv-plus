@@ -6,9 +6,9 @@ const auth = require('../auth');
 const authenticationConfig = require('../config/authentication');
 const { requestBasePath, withBasePath } = require('../config/basePath');
 const twoFactorAuth = require('../services/twoFactorAuth');
+const mfaOnboarding = require('../services/mfaOnboarding');
 const { renewCurrentSession } = require('../services/sessionRenewal');
 const authAudit = require('../services/authAudit');
-const mfaOnboarding = require('../services/mfaOnboarding');
 const { normalizePreferences } = require('../../public/js/components/SubtitlePreferences');
 const {
     beginAttempts,
@@ -37,6 +37,17 @@ const limitSessionStatus = rateLimit({
     })
 });
 
+// Recording the MFA onboarding choice writes to the user store, so each
+// client gets a request budget. It runs before authentication, so the
+// budget also covers requests that fail to authenticate.
+const limitMfaOnboardingUpdates = rateLimit({
+    limit: 60,
+    windowMs: 60 * 1000,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    message: { error: 'Too many MFA onboarding updates. Try again shortly.' }
+});
+
 const limitSessionEnding = rateLimit({
     limit: 30,
     windowMs: 15 * 60 * 1000,
@@ -44,17 +55,6 @@ const limitSessionEnding = rateLimit({
     legacyHeaders: false,
     keyGenerator: req => String(req.user.id),
     message: { error: 'Too many sign-out requests. Try again shortly.' }
-});
-
-// Recording the MFA onboarding choice is cheap but writes to the user store,
-// so each account gets a small request budget.
-const limitMfaOnboardingUpdates = rateLimit({
-    limit: 30,
-    windowMs: 60 * 1000,
-    keyGenerator: req => String(req.user.id),
-    standardHeaders: 'draft-7',
-    legacyHeaders: false,
-    message: { error: 'Too many MFA onboarding updates. Try again shortly.' }
 });
 
 function userMutationErrorStatus(error) {
@@ -477,7 +477,7 @@ router.get('/session', limitSessionStatus, (req, res, next) => {
             // Preserve migration from legacy browser-stored bearer tokens.
             const bearerToken = bearerTokenFromHeader(req.get('authorization'));
             if (bearerToken) auth.setAuthCookie(req, res, bearerToken);
-            return res.json({ authenticated: true, user: db.users.toPublic(user) });
+            return res.json({ authenticated: true, user: mfaOnboarding.toOwnAccount(user) });
         } catch (error) {
             return next(error);
         }
@@ -563,7 +563,7 @@ router.put('/me/last-live-channel', auth.requireAuth, async (req, res) => {
  * account can be changed, and repeating the request is harmless.
  * PUT /api/auth/me/mfa-onboarding
  */
-router.put('/me/mfa-onboarding', auth.requireAuth, limitMfaOnboardingUpdates, async (req, res) => {
+router.put('/me/mfa-onboarding', limitMfaOnboardingUpdates, auth.requireAuth, async (req, res) => {
     try {
         await db.users.completeMfaOnboarding(req.user.id);
         res.json({ mfaOnboardingPending: false });
