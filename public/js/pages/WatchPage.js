@@ -1540,8 +1540,10 @@ class WatchPage {
             this.startPaused = !this.playingIntent;
             return;
         }
-        // An explicit choice replaces any intent carried by a reload.
-        this.playingIntent = null;
+        // An explicit choice replaces any intent carried by a reload. While a
+        // seek waits for the provider, it is also what the new stream starts
+        // with, whether or not the old stream can still play.
+        this.playingIntent = this.seekChanging ? this.video.paused : null;
         if (this.audioRecovery?.togglePendingPlayback()) return;
         if (this.video.paused) {
             this.video.play().catch(console.error);

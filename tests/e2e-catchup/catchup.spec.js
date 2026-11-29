@@ -240,7 +240,7 @@ test('a past programme plays from the provider archive and can be sought', async
     await expect.poll(() => page.evaluate(() => window.app.pages.watch.getCurrentPlaybackTime()))
         .toBeGreaterThan(2102);
     await page.unroute('**/api/probe?**');
-    expect(await page.evaluate(() => document.querySelector('#watch-video').paused)).toBe(false);
+    await expect.poll(() => page.evaluate(() => document.querySelector('#watch-video').paused)).toBe(false);
 
     // Holds selected requests to an endpoint until released, counting all.
     const holdRequests = async (pattern, heldNumbers) => {
@@ -271,14 +271,25 @@ test('a past programme plays from the provider archive and can be sought', async
     expect((await watchState()).paused).toBe(true);
     await page.unroute('**/api/proxy/xtream/*/catchup/**');
 
-    // Play pressed while a paused seek is prepared is kept as well.
+    // Play pressed while a paused seek is prepared is kept as well, also
+    // when the old stream can no longer play (for example, it has ended).
     prepare = await holdRequests('**/api/proxy/xtream/*/catchup/**', [1]);
     await page.evaluate(() => { void window.app.pages.watch.seekToContentTime(1200); });
     await expect.poll(() => prepare.count).toBe(1);
-    await page.evaluate(() => window.app.pages.watch.togglePlay());
+    await page.evaluate(() => {
+        const video = document.querySelector('#watch-video');
+        video.play = () => Promise.reject(new DOMException('The old stream has ended', 'NotSupportedError'));
+        try {
+            window.app.pages.watch.togglePlay();
+        } finally {
+            delete video.play;
+        }
+    });
     prepare.releases[1]();
+    // The playback time already counts from the new position while the new
+    // stream loads, so wait for it to play rather than reading it once.
     await expect.poll(async () => (await watchState()).time).toBeGreaterThan(1202);
-    expect((await watchState()).paused).toBe(false);
+    await expect.poll(async () => (await watchState()).paused).toBe(false);
     await page.unroute('**/api/proxy/xtream/*/catchup/**');
 
     // Three overlapping seeks: the latest position wins, even when an older
