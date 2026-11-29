@@ -484,6 +484,36 @@ async function testAccessPolicy() {
     assert.equal(accessPolicy(req('GET', '/api/auth/2fa', '/requirement')).body.code, 'MFA_ENROLLMENT_REQUIRED');
     assert.equal(accessPolicy(req('GET', '/api/settings', '/', false)), null);
     assert.equal(accessPolicy({ method: 'GET', baseUrl: '/api/settings', path: '/', user: { id: 1 } }), null);
+
+    // A storage error while reading the setting must not be read as "not
+    // required": the check fails instead, so the request is refused.
+    const mfaOnboarding = require('../server/services/mfaOnboarding');
+    const { isEnrollmentRequired, describe } = require('../server/services/mfaRequirement');
+    const originalCanAdd = mfaOnboarding.canAddSecondFactor;
+    const originalReadFile = fs.readFile;
+    mfaOnboarding.canAddSecondFactor = () => true;
+    try {
+        await fs.writeFile(path.join(dataDirectory, 'db.json'), JSON.stringify({ settings: { requireLocalMfa: true }, users: [] }));
+        const localUser = { id: 1, username: 'Local', passwordHash: 'hash' };
+        assert.equal(await isEnrollmentRequired(localUser), true);
+        const failNextRead = () => {
+            fs.readFile = async (file, ...rest) => {
+                if (String(file).endsWith('db.json')) {
+                    fs.readFile = originalReadFile;
+                    throw Object.assign(new Error('Synthetic read failure'), { code: 'EIO' });
+                }
+                return originalReadFile(file, ...rest);
+            };
+        };
+        failNextRead();
+        await assert.rejects(isEnrollmentRequired(localUser), /Synthetic read failure/);
+        failNextRead();
+        await assert.rejects(describe(), /Synthetic read failure/);
+        assert.equal(await isEnrollmentRequired(localUser), true, 'The requirement applies again once the file can be read.');
+    } finally {
+        fs.readFile = originalReadFile;
+        mfaOnboarding.canAddSecondFactor = originalCanAdd;
+    }
     await fs.rm(dataDirectory, { recursive: true, force: true });
 }
 

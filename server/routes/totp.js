@@ -288,7 +288,7 @@ router.post('/disable', limitSecurityRequests, auth.requireAuth, async (req, res
         const requirementEnforceable = mfaRequirement.methodsAvailable();
         // Refuse before verifying, so a recovery code is not spent on a
         // removal that the requirement does not allow.
-        db.userSecurity.assertTotpRemovable(user, await db.settings.get(), requirementEnforceable);
+        db.userSecurity.assertTotpRemovable(user, await db.settings.getStrict(), requirementEnforceable);
         if (!await verifyPasswordReauthentication(req, res, user)) return;
         if (!await verifyExistingFactor(req, res, user)) return;
         const result = await db.users.disableTotp(user.id, {

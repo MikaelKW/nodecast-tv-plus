@@ -35,8 +35,13 @@ function methodsAvailable() {
     return mfaOnboarding.canAddSecondFactor();
 }
 
+/**
+ * Read the setting with the strict loader: a storage error must surface as an
+ * error, not as the default settings, or the requirement would silently stop
+ * applying while the file cannot be read.
+ */
 async function settingEnabled() {
-    const current = await db.settings.get();
+    const current = await db.settings.getStrict();
     return current.requireLocalMfa === true;
 }
 

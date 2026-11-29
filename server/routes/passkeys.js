@@ -187,7 +187,7 @@ router.delete('/:credentialId', limitSecurityRequests, auth.requireAuth, async (
         const requirementEnforceable = mfaRequirement.methodsAvailable();
         // Refuse before verifying, so a recovery code is not spent on a
         // removal that the requirement does not allow.
-        db.userSecurity.assertPasskeyRemovable(user, req.params.credentialId, await db.settings.get(), requirementEnforceable);
+        db.userSecurity.assertPasskeyRemovable(user, req.params.credentialId, await db.settings.getStrict(), requirementEnforceable);
         if (!await verifyPasswordReauthentication(req, res, user)) return;
         if (!await verifyExistingFactor(req, res, user)) return;
 
