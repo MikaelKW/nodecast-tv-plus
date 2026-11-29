@@ -13,6 +13,14 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const LIMIT = 25;
 const USERNAME = 'passkey-limiter-account';
 const PASSKEYS = '/api/auth/passkeys';
+let completed = false;
+
+process.once('beforeExit', () => {
+    if (!completed && !process.exitCode) {
+        console.error('Passkey limiter test exited before completing all checks and cleanup.');
+        process.exitCode = 1;
+    }
+});
 
 class CookieJar {
     constructor() { this.cookies = new Map(); }
@@ -65,14 +73,17 @@ async function request(server, route, { body = {}, address, jar = new CookieJar(
 }
 
 async function stopServer(server) {
-    if (!server || server.child.exitCode !== null) return;
+    if (!server || serverStopped(server.child)) return;
+    // Register before either signal: Windows can terminate the child immediately.
+    const exited = new Promise(resolve => server.child.once('exit', resolve));
     server.child.kill('SIGTERM');
-    for (let i = 0; i < 50 && server.child.exitCode === null; i++) await sleep(100);
-    if (server.child.exitCode === null) {
-        const exited = new Promise(resolve => server.child.once('exit', resolve));
-        server.child.kill('SIGKILL');
-        await exited;
-    }
+    for (let i = 0; i < 50 && !serverStopped(server.child); i++) await sleep(100);
+    if (!serverStopped(server.child)) server.child.kill('SIGKILL');
+    await exited;
+}
+
+function serverStopped(child) {
+    return child.exitCode !== null || child.signalCode !== null;
 }
 
 async function startServer(directory, trustProxy) {
@@ -99,7 +110,7 @@ async function startServer(directory, trustProxy) {
     try {
         let ready = false;
         for (let i = 0; i < 150; i++) {
-            if (server.child.exitCode !== null) break;
+            if (serverStopped(server.child)) break;
             try { if (await isApplicationReady(server.base)) { ready = true; break; } } catch {}
             await sleep(100);
         }
@@ -234,9 +245,10 @@ async function passwordRequest(server, address, password, username = USERNAME) {
         assertLimited(await request(server, `${PASSKEYS}/login/options`, { address: '203.0.113.30' }),
             'Successful passkey sign-in resets its own allowance only');
 
-        console.log(`Passkey limiter client isolation, defaults, proxy trust, endpoint boundaries and independent counters passed${ipv6 ? '' : ' (direct IPv6 unavailable; skipped)'}.`);
     } finally {
         await stopServer(server);
         await fs.rm(temporary, { recursive: true, force: true });
     }
+    completed = true;
+    console.log(`Passkey limiter client isolation, defaults, proxy trust, endpoint boundaries and independent counters passed${ipv6 ? '' : ' (direct IPv6 unavailable; skipped)'}.`);
 })().catch(error => { console.error(error); process.exitCode = 1; });
