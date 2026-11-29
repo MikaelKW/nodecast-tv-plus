@@ -3340,12 +3340,10 @@ class WatchPage {
         // must start before it: the end itself plays the final second.
         const limit = Math.max(0, Math.min((duration || 0) - 1, archivedUntil));
         const target = Math.max(0, Math.min(Number(requestedTime) || 0, limit));
-        // Each seek supersedes earlier seeks and committed guide starts that
-        // are still waiting, and is superseded by later ones: they share one
-        // counter. Only the latest may replace playback or clear state.
-        const seekGeneration = (this.catchupTransition || 0) + 1;
-        this.catchupTransition = seekGeneration;
-        const latestSeek = () => this.catchupTransition === seekGeneration;
+        // Only the latest request may go on to replace playback or clear the
+        // seek state; see beginCatchupRequest().
+        let request = this.beginCatchupRequest();
+        const latestSeek = () => this.catchupRequest === request;
 
         // Positions the current stream already holds are seeked in place,
         // unless that stream's session is already being deleted.
@@ -3373,9 +3371,11 @@ class WatchPage {
         this.seekChanging = true;
         this.pendingSeekProgress = target;
         this.showLoading();
-        // Replaced by a newer seek or another playback; before the current
-        // stream is released, leaving the Watch page also cancels the seek.
-        const replaced = () => !latestSeek()
+        // Before the current stream is released, a newer request, another
+        // playback or leaving the Watch page cancels the seek. Afterwards
+        // only a newer committed transition or another playback replaces it.
+        let commit = null;
+        const replaced = () => (commit === null ? !latestSeek() : this.catchupCommit !== commit)
             || this._diagnosticPlayId !== operationPlayId
             || this.catchup?.programme !== programme;
         const superseded = () => replaced() || this.app?.currentPage !== 'watch';
@@ -3403,6 +3403,7 @@ class WatchPage {
             // Releasing stops the current stream, so from here the reload is
             // completed even if the viewer leaves the Watch page meanwhile:
             // playback continues in the background as it would have.
+            ({ request, commit } = this.commitCatchupTransition());
             await this.releaseProviderStreams({ isCurrent: () => !replaced() });
             if (replaced()) return;
             // Play/Pause and track or quality choices made while the provider
@@ -3432,6 +3433,26 @@ class WatchPage {
         }
     }
 
+    /**
+     * Catch-up seeks, guide starts and Watch live can overlap while the
+     * provider answers or a session closes. A request counter decides which
+     * pending answer is still wanted: only the latest request goes on. A
+     * commit counter is taken once a transition starts closing the current
+     * stream: an earlier commit then yields to it, but not to a request that
+     * fails before committing, so a failed newer seek cannot leave nothing
+     * playing.
+     */
+    beginCatchupRequest() {
+        this.catchupRequest = (this.catchupRequest || 0) + 1;
+        return this.catchupRequest;
+    }
+
+    commitCatchupTransition() {
+        const request = this.beginCatchupRequest();
+        this.catchupCommit = (this.catchupCommit || 0) + 1;
+        return { request, commit: this.catchupCommit };
+    }
+
     /** Leave the recording and play the same channel live. */
     async watchCatchupChannelLive() {
         const channel = this.catchup?.channel;
@@ -3441,15 +3462,14 @@ class WatchPage {
         // pending seek at once.
         let selection;
         let watchPlayback;
-        // Watch live takes part in the transitions that seeks and guide
-        // starts share: a later one replaces it, and it replaces earlier ones.
-        const transition = (this.catchupTransition || 0) + 1;
-        this.catchupTransition = transition;
+        // Watch live commits at once: it replaces pending seeks and earlier
+        // committed transitions, and a later committed one replaces it.
+        const { commit } = this.commitCatchupTransition();
         // Any channel selection or other playback meanwhile wins, also when
         // it selects the channel that was already current. Leaving Live TV
         // does not: the archive is already stopped, and live playback then
         // continues in the background like other playback.
-        const isCurrent = () => this.catchupTransition === transition
+        const isCurrent = () => this.catchupCommit === commit
             && this.app.channelList?.selectionGeneration === selection
             && this._diagnosticPlayId === watchPlayback;
         const released = this.releaseProviderStreams({ isCurrent });

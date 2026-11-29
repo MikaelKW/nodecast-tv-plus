@@ -409,6 +409,31 @@ test('a past programme plays from the provider archive and can be sought', async
     expect(await page.evaluate(() => window.app.currentPage)).toBe('home');
     await page.evaluate(() => window.app.navigateTo('watch'));
 
+    // A newer seek that fails before it closes anything does not cancel a
+    // seek that is already closing the current stream: that one still plays.
+    await page.evaluate(() => {
+        window.app.pages.watch.pendingSessionTeardowns.add(new Promise(resolve => { window.__finishCommittedTeardown = resolve; }));
+    });
+    const releasesBeforeFailure = await page.evaluate(() => window.__seekReleasing);
+    await page.evaluate(() => { void window.app.pages.watch.seekToContentTime(900); });
+    await expect.poll(() => page.evaluate(() => window.__seekReleasing)).toBe(releasesBeforeFailure + 1);
+    let failedAnswers = 0;
+    await page.route('**/api/proxy/xtream/*/catchup/**', async route => {
+        failedAnswers += 1;
+        await route.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ error: 'Temporarily unavailable' }) });
+    });
+    await page.evaluate(() => { void window.app.pages.watch.seekToContentTime(1500); });
+    await expect.poll(() => failedAnswers).toBe(1);
+    await page.waitForTimeout(500);
+    await page.unroute('**/api/proxy/xtream/*/catchup/**');
+    await page.evaluate(() => {
+        window.app.pages.watch.pendingSessionTeardowns.clear();
+        window.__finishCommittedTeardown();
+    });
+    await expect.poll(async () => (await watchState()).time).toBeGreaterThanOrEqual(900);
+    await expect.poll(async () => (await watchState()).time).toBeLessThan(1500);
+    await expect.poll(async () => (await watchState()).paused).toBe(false);
+
     // The end of the programme is requested just before its stop, which the
     // server accepts, instead of an empty range.
     await page.evaluate(() => window.app.pages.watch.seekToContentTime(3600));

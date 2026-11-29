@@ -1067,14 +1067,13 @@ class EpgGuide {
                 // to one stream needs the current stream closed before the
                 // recording opens.
                 close();
-                // A later committed start or catch-up seek replaces this one
-                // even before either has started playing; this start replaces
-                // earlier ones and pending seeks (one shared counter).
-                const startGeneration = (watchPage.catchupTransition || 0) + 1;
-                watchPage.catchupTransition = startGeneration;
+                // Committing replaces pending seeks and earlier committed
+                // transitions; a later committed one replaces this start even
+                // before either has started playing.
+                const { commit } = watchPage.commitCatchupTransition();
                 const watchPlayback = watchPage._diagnosticPlayId;
                 const liveSelection = window.app?.channelList?.selectionGeneration;
-                const replaced = () => watchPage.catchupTransition !== startGeneration
+                const replaced = () => watchPage.catchupCommit !== commit
                     || watchPage._diagnosticPlayId !== watchPlayback
                     || window.app?.channelList?.selectionGeneration !== liveSelection;
                 await watchPage.releaseProviderStreams({ isCurrent: () => !replaced() });
