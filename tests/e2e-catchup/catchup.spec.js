@@ -145,7 +145,26 @@ test('a past programme plays from the provider archive and can be sought', async
 
     await archived.click();
     await expect(page.locator('#modal')).toContainText('The provider keeps 2 days of this channel.');
+    // Once the current stream is being closed for the start, closing the
+    // dialog no longer cancels it: a pending session deletion holds the
+    // start while the viewer closes the dialog.
+    await page.evaluate(() => {
+        const watch = window.app.pages.watch;
+        const release = watch.releaseProviderStreams.bind(watch);
+        window.__releasing = 0;
+        watch.releaseProviderStreams = (...args) => {
+            window.__releasing += 1;
+            return release(...args);
+        };
+        watch.pendingSessionTeardowns.add(new Promise(resolve => { window.__finishStartTeardown = resolve; }));
+    });
     await page.locator('#modal-catchup-watch').click();
+    await expect.poll(() => page.evaluate(() => window.__releasing)).toBe(1);
+    await page.evaluate(() => document.getElementById('modal').classList.remove('active'));
+    await page.evaluate(() => {
+        window.app.pages.watch.pendingSessionTeardowns.clear();
+        window.__finishStartTeardown();
+    });
 
     await expect(page.locator('#page-watch')).toHaveClass(/active/);
     await expect(page.locator('#watch-title')).toHaveText('Archived Test Programme');

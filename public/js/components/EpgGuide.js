@@ -1059,11 +1059,15 @@ class EpgGuide {
                     return;
                 }
                 if (superseded()) return;
-                // A provider account limited to one stream needs the current
-                // one closed before the recording opens.
-                await watchPage.releaseProviderStreams({ isCurrent: () => !superseded() });
-                if (superseded()) return;
+                // From here the start is committed: closing the current
+                // stream cannot be undone, so the dialog closes first and
+                // only leaving the page still cancels the start. A provider
+                // account limited to one stream needs the current stream
+                // closed before the recording opens.
                 close();
+                const stillOnPage = () => window.app?.currentPage === originPage;
+                await watchPage.releaseProviderStreams({ isCurrent: stillOnPage });
+                if (!stillOnPage()) return;
                 try {
                     await watchPage.play(prepared.content, prepared.url);
                 } catch (err) {
