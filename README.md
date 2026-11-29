@@ -29,7 +29,7 @@ NodeCast TV Plus is a player only. It does not include, sell, or provide televis
 - In-player quality limits, audio-track selection, preferred subtitle languages, and automatic subtitle modes.
 - Consistent subtitle rendering with customizable size, colors, background opacity, edge style, and vertical position, including a live appearance preview.
 - NVIDIA NVENC, AMD AMF, Intel Quick Sync, and VAAPI hardware acceleration where supported by the host.
-- Local accounts with administrator/viewer roles, account-specific preferences, TOTP two-factor authentication, recovery codes, and password safeguards.
+- Local accounts with administrator/viewer roles, account-specific preferences, passkeys, TOTP two-factor authentication, recovery codes, and password safeguards.
 - Standards-based OIDC single sign-on with optional SSO-only mode.
 - Per-source visibility controls, configurable navigation, and light/dark/system themes.
 - Multi-architecture Docker images for `linux/amd64` and `linux/arm64`.
@@ -183,6 +183,8 @@ The `/app/data` volume contains users, sources, settings, favorites, and watch h
 
 To roll back, restore the pre-upgrade data backup and use the previous image tag. Downgrading a data volume already modified by a newer release is not guaranteed.
 
+See [upgrade, backup and rollback](docs/UPGRADING.md) for backup steps and version-specific notes. v2.8.0 converts catalogue and watch-history data automatically on its first start, so that start can take longer than usual and temporarily needs extra free disk space.
+
 <details>
 <summary><strong>Updating a container created with Docker run</strong></summary>
 
@@ -217,7 +219,7 @@ The quick-start command generates all three values securely.
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `NODE_ENV` | Not set | Set to `production` to make startup fail when `JWT_SECRET` or `SESSION_SECRET` is missing or weak instead of using temporary development secrets. Recommended as an additional production safeguard. |
-| `APP_ORIGIN` | Automatic | Public origin, such as `https://tv.example.com`, when automatic reverse-proxy detection is unsuitable. |
+| `APP_ORIGIN` | Automatic | Public origin, such as `https://tv.example.com`, when automatic reverse-proxy detection is unsuitable. Also required for passkeys. |
 | `AUTH_COOKIE_SECURE` | Automatic | Force secure cookies with `true`, or disable them with `false`. Normally leave unset. |
 | `TRUST_PROXY` | `loopback, linklocal, uniquelocal` | Express `trust proxy` setting: which proxy hops may set `X-Forwarded-*` headers. |
 | `TZ` | `Etc/UTC` | Container time zone using an IANA name such as `Europe/Oslo`. |
@@ -312,6 +314,26 @@ OIDC_CALLBACK_URL=https://tv.example.com/nodecast/api/auth/oidc/callback
 
 Source settings can control whether content appears in Live TV, Movies, or Series. The **Manage Content** tab controls individual groups and channels.
 
+For Xtream sources, administrators see the provider-reported account status below each source: active, trial, expired or another provider status, the end date, and connection usage when the provider reports it. **Test** refreshes the status; otherwise it is cached for 30 seconds. The values are a snapshot from the provider, not a live connection counter. Provider credentials are not included in the response, and source management remains available when the provider does not return account information.
+
+<p align="center">
+  <img src="docs/images/xtream-account-status.png" width="70%" alt="Xtream account status below a source in Settings" />
+</p>
+
+## Live TV channel list
+
+On desktop-width windows (769 pixels and wider), the Live TV channel list can be resized while a channel is playing:
+
+- Drag the edge between the channel list and the player with a mouse, pen or touch.
+- Focus the edge with <kbd>Tab</kbd> and use <kbd>Left</kbd>/<kbd>Right</kbd> to resize. Hold <kbd>Shift</kbd> for larger steps. <kbd>Home</kbd> and <kbd>End</kbd> select the narrowest and widest size.
+- Double-click the edge or press <kbd>Escape</kbd> while it is focused to return to the default width.
+
+The width ranges from 220 to 640 pixels and never exceeds 60% of the window. It is saved per browser, not per account. Narrow windows and phones keep the existing channel drawer.
+
+<p align="center">
+  <img src="docs/images/live-tv-resizable-channel-list.png" width="70%" alt="Live TV with a widened channel list" />
+</p>
+
 ## Playback and transcoding
 
 Keep **Auto Transcode (Smart)** enabled unless troubleshooting a specific provider. NodeCast TV Plus probes each stream and chooses direct playback, remuxing, audio conversion, or full transcoding as needed.
@@ -334,6 +356,12 @@ Common adjustments under **Settings > Transcoding**:
 | Constant buffering | Lower the maximum resolution or quality preset, check available CPU/GPU and network capacity, and compare HLS with MPEG-TS output when the Xtream provider offers both. |
 
 HLS is preferred. Raw MPEG-TS streams are automatically remuxed when required. RTMP and RTSP cannot be played directly by web browsers.
+
+### Mobile playback, audio recovery and subtitle selection
+
+- **Fullscreen on phones.** The Watch player fits short portrait and landscape screens below the navigation bar. When the browser cannot put the whole player in fullscreen, as on iPhone, the video's native fullscreen is used instead. Playback and the selected subtitles continue when entering and leaving fullscreen.
+- **HLS audio recovery.** In Chromium-based browsers, some HLS streams lose audio after a discontinuity, such as an advertising break. Live TV and the Watch player then refresh the browser's media decoder on the same stream, keeping the playback position, pause state and selected subtitles. Recovery also handles media errors, is limited to three attempts within 30 seconds and is cancelled when another stream starts. It does not resolve every provider-related audio interruption. Native HLS playback, such as in Safari, is unchanged.
+- **Subtitle selection.** The Live TV subtitle menu lists only subtitle and caption tracks of the current stream; metadata tracks and tracks left over from a previous stream are not shown. Forced and SDH variants are labelled, and identically named tracks are numbered. **Off** and a manual choice are kept during audio recovery.
 
 ### Personal subtitle preferences
 
@@ -473,19 +501,35 @@ Stream availability and legality depend on the configured source. NodeCast TV Pl
 
 </details>
 
-## Two-factor authentication
+## Two-factor authentication and passkeys
 
-Local accounts can enable authenticator-app TOTP from the username menu under **Account security**. Sign-in accepts a current six-digit code or one of the single-use recovery codes created during enrollment.
+Local accounts manage their sign-in protection from the username menu under **Account security**:
 
-Keep both `/app/data` and `TOTP_ENCRYPTION_KEY` in the deployment backup. Recovery codes are only shown during enrollment or regeneration.
+- **Passkeys** sign in with the device's fingerprint, face, or screen lock through **Sign in with a passkey** on the login page, without a password. Passkeys can be stored by the operating system (such as Windows Hello or iCloud Keychain), a password manager, or a security key, and a phone can be used through the browser's QR-code option.
+- **Authenticator-app TOTP** adds a six-digit code after the password.
+- **Recovery codes** are created with the first passkey or authenticator app and work in place of either. Each code works once, and the codes are only shown when they are created or regenerated.
+
+Once an account has a passkey or an authenticator app, signing in with its password always requires a second step: a passkey, an authenticator code, or a recovery code. Removing the last of these makes password-only sign-in available again and deletes the recovery codes. Adding or removing a factor requires the current password and, when one exists, a current factor.
+
+Passkeys require `APP_ORIGIN` to be set to the HTTPS address used to open NodeCast TV Plus, for example:
+
+```env
+APP_ORIGIN=https://tv.example.com
+```
+
+Passkeys are tied to that host name. They cannot be used through an IP address or plain HTTP, such as `http://192.168.1.20:3000`; `http://localhost` is accepted for local testing. When the installation is opened through another address, password, TOTP, and recovery-code sign-in keep working, and the account page explains why passkeys are unavailable. Changing the host name in `APP_ORIGIN` means existing passkeys stop working and must be registered again; sign in with the password and a recovery code or authenticator code to do so. A `NODECAST_BASE_PATH` does not affect passkeys.
+
+Keep both `/app/data` and `TOTP_ENCRYPTION_KEY` in the deployment backup. Passkeys and recovery codes are stored in `/app/data`; recovery codes created before passkey support continue to work, but still need the same `TOTP_ENCRYPTION_KEY`.
+
+An administrator can reset another account's second factors under **Settings > Users**. The reset removes its authenticator app, all passkeys, and all recovery codes, and cancels pending sign-ins for that account. Changing an account's password also cancels its pending sign-ins and any passkey registration or authenticator-app enrollment that was started with the previous password; signed-in sessions are not affected.
 
 SSO accounts use the identity provider's authentication and MFA policy.
 
 ## Sign-in activity log
 
-Administrators can review sign-in activity under **Settings > Logs**. Each entry records the time, the account or attempted username, the event (sign-in, sign-out or initial setup), the outcome and reason, the method (password, SSO, authenticator code or recovery code), the client IP address, the address that delivered the request, the trusted forwarding chain, the host name used, and the browser user agent. Both steps of a two-factor sign-in share a flow ID, and a successful sign-in is recorded only after every required step has completed.
+Administrators can review sign-in activity under **Settings > Logs**. Each entry records the time, the account or attempted username, the event (sign-in, sign-out or initial setup), the outcome and reason, the method (password, SSO or passkey, with the authenticator code, recovery code or passkey used as a second step), the client IP address, the address that delivered the request, the trusted forwarding chain, the host name used, and the browser user agent. Both steps of a two-factor sign-in share a flow ID, and a successful sign-in is recorded only after every required step has completed.
 
-Entries can be filtered by date, account, IP address, outcome and event. They are stored in `/app/data/content.db`, survive restarts, and are removed after a configurable retention period (default 90 days) or beyond a maximum number of entries (default 50,000). Password and verification-code fields, recovery-code fields, session cookies and authentication tokens are excluded from recording. Attempted usernames are recorded as entered, subject to length and character limits, and can contain sensitive information accidentally entered in that field.
+Entries can be filtered by date, account, IP address, outcome and event. They are stored in `/app/data/content.db`, survive restarts, and are removed after a configurable retention period (default 90 days) or beyond a maximum number of entries (default 50,000). Password and verification-code fields, recovery-code fields, passkey responses, session cookies and authentication tokens are excluded from recording. Attempted usernames are recorded as entered, subject to length and character limits, and can contain sensitive information accidentally entered in that field.
 
 Repeated activity and failures can be grouped into counted summaries. Successful activity, challenged two-factor evidence and ordinary failures have separate storage allowances, and protected activity is shared fairly between accounts. Pending counts are saved periodically and during shutdown, but an abrupt crash or storage failure can lose unsaved counts. See [sign-in activity and retention](docs/SIGN_IN_ACTIVITY.md) for grouping, filtering, retention limits and recovery behaviour.
 
