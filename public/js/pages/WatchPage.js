@@ -3295,7 +3295,7 @@ class WatchPage {
      * the next stream first can be refused by a provider account limited to
      * one stream. Direct and remux streams close with their browser request.
      */
-    async releaseProviderStreams() {
+    async releaseProviderStreams({ isCurrent = () => true } = {}) {
         const livePlayer = this.app?.player;
         const release = async () => {
             if (livePlayer?.currentSessionId) {
@@ -3313,10 +3313,13 @@ class WatchPage {
         // A session start still waiting for the server already holds a
         // provider connection: wait for it, then close what it opened. A
         // superseded start deletes its own session before it settles.
+        // The caller's action may have been replaced while waiting; its
+        // follow-up cleanup must then not stop the newer playback.
         for (let round = 0; round < 5; round++) {
             const starts = [...(this.pendingSessionStarts || []), ...(livePlayer?.pendingSessionStarts || [])];
             if (starts.length === 0) break;
             await Promise.all(starts);
+            if (!isCurrent()) return;
             await release();
         }
     }
@@ -3383,7 +3386,7 @@ class WatchPage {
                 return;
             }
             if (superseded()) return;
-            await this.releaseProviderStreams();
+            await this.releaseProviderStreams({ isCurrent: () => !superseded() });
             if (superseded()) return;
             // Play/Pause and track or quality choices made while the provider
             // answered apply: read them when the new stream is committed.
@@ -3418,14 +3421,17 @@ class WatchPage {
         // Start closing a managed archive session now and wait for it before
         // live playback opens the account's stream; stop() still cancels a
         // pending seek at once.
-        const released = this.releaseProviderStreams();
-        this.stop({ saveHistory: false });
-        this.app.navigateTo('live');
-        const selection = this.app.channelList?.selectionGeneration;
-        await released;
+        let selection;
         // Any channel selection or page change meanwhile wins, also when it
         // selects the channel that was already current.
-        if (this.app.currentPage !== 'live' || this.app.channelList?.selectionGeneration !== selection) return;
+        const isCurrent = () => this.app.currentPage === 'live'
+            && this.app.channelList?.selectionGeneration === selection;
+        const released = this.releaseProviderStreams({ isCurrent });
+        this.stop({ saveHistory: false });
+        this.app.navigateTo('live');
+        selection = this.app.channelList?.selectionGeneration;
+        await released;
+        if (!isCurrent()) return;
         try {
             await this.app.channelList?.playChannelRecord(channel);
         } catch (error) {

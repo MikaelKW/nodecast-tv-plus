@@ -1061,7 +1061,7 @@ class EpgGuide {
                 if (superseded()) return;
                 // A provider account limited to one stream needs the current
                 // one closed before the recording opens.
-                await watchPage.releaseProviderStreams();
+                await watchPage.releaseProviderStreams({ isCurrent: () => !superseded() });
                 if (superseded()) return;
                 close();
                 try {

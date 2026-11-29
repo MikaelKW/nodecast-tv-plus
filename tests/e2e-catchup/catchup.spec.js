@@ -383,6 +383,10 @@ test('a past programme plays from the provider archive and can be sought', async
         window.app.pages.watch.pendingSessionTeardowns.add(new Promise(resolve => {
             window.__finishTeardown = resolve;
         }));
+        // A session start the server has not answered yet.
+        window.app.pages.watch.pendingSessionStarts.add(new Promise(resolve => {
+            window.__finishStart = resolve;
+        }));
     }, source.id);
     await page.locator('#watch-live-btn').click();
     await expect(page.locator('#page-live')).toHaveClass(/active/);
@@ -390,11 +394,23 @@ test('a past programme plays from the provider archive and can be sought', async
         const channelList = window.app.channelList;
         // Reselect the channel that is already current.
         await channelList.playChannelRecord(channelList.currentChannel);
+        // The viewer's new live playback runs in a managed session.
+        window.app.player.currentSessionId = 'viewer-live-session';
     });
     await page.evaluate(() => {
         window.app.pages.watch.pendingSessionTeardowns.clear();
         window.__finishTeardown();
     });
+    await page.waitForTimeout(500);
+    // Once the pending start settles, the cleanup for the replaced Watch
+    // live must not stop the viewer's newer playback.
+    await page.evaluate(() => {
+        window.app.pages.watch.pendingSessionStarts.clear();
+        window.__finishStart();
+    });
+    await page.waitForTimeout(1000);
+    expect(await page.evaluate(() => window.app.player.currentSessionId)).toBe('viewer-live-session');
+    await page.evaluate(() => { window.app.player.currentSessionId = null; });
     releaseSeek();
     await page.waitForTimeout(2000);
     expect(await page.evaluate(() => window.__liveSelections)).toBe(1);
