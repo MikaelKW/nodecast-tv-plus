@@ -1039,6 +1039,10 @@ class EpgGuide {
                 const watchPage = window.app?.pages?.watch;
                 if (!watchPage) return;
                 originPage = window.app?.currentPage;
+                // A newer request: pending seeks yield to it, and an older
+                // committed start that is still loading stays in the
+                // background instead of taking the viewer away from it.
+                let request = watchPage.beginCatchupRequest();
                 watch.disabled = true;
                 error.classList.add('hidden');
                 let prepared;
@@ -1070,7 +1074,9 @@ class EpgGuide {
                 // Committing replaces pending seeks and earlier committed
                 // transitions; a later committed one replaces this start even
                 // before either has started playing.
-                const { commit } = watchPage.commitCatchupTransition();
+                const transition = watchPage.commitCatchupTransition();
+                const { commit } = transition;
+                request = transition.request;
                 const watchPlayback = watchPage._diagnosticPlayId;
                 const liveSelection = window.app?.channelList?.selectionGeneration;
                 const replaced = () => watchPage.catchupCommit !== commit
@@ -1081,6 +1087,7 @@ class EpgGuide {
                 try {
                     await watchPage.play(prepared.content, prepared.url, {
                         navigate: window.app?.currentPage === originPage
+                            && watchPage.catchupRequest === request
                     });
                 } catch (err) {
                     console.error('[TV Guide] Catch-up playback failed:', err);

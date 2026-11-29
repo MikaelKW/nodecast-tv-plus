@@ -192,6 +192,41 @@ test('a past programme plays from the provider archive and can be sought', async
     await page.evaluate(() => window.app.pages.watch.stop({ saveHistory: false }));
     await openGuideInThePast(page);
 
+    // A newer guide choice still waiting for the provider while an older
+    // committed start finishes: the older one loads in the background and
+    // the newer one then plays.
+    await page.evaluate(() => {
+        window.app.pages.watch.pendingSessionTeardowns.add(new Promise(resolve => { window.__finishOlderStart = resolve; }));
+    });
+    const releasesBeforeOlder = await page.evaluate(() => window.__commitReleases);
+    await archived.click();
+    await page.locator('#modal-catchup-watch').click();
+    await expect.poll(() => page.evaluate(() => window.__commitReleases)).toBe(releasesBeforeOlder + 1);
+    let releaseNewerStart;
+    const newerStartHeld = new Promise(resolve => { releaseNewerStart = resolve; });
+    let newerStartRequests = 0;
+    await page.route('**/api/proxy/xtream/*/catchup/**', async route => {
+        newerStartRequests += 1;
+        await newerStartHeld;
+        await route.continue();
+    });
+    await current.click();
+    await page.locator('#modal-catchup-watch').click();
+    await expect.poll(() => newerStartRequests).toBe(1);
+    await page.evaluate(() => {
+        window.app.pages.watch.pendingSessionTeardowns.clear();
+        window.__finishOlderStart();
+    });
+    await expect.poll(() => page.evaluate(() => window.app.pages.watch.content?.title)).toBe('Archived Test Programme');
+    await expect(page.locator('#page-guide')).toHaveClass(/active/);
+    await expect(page.locator('#modal-title')).toHaveText('Current Test Programme');
+    releaseNewerStart();
+    await expect(page.locator('#page-watch')).toHaveClass(/active/);
+    await expect.poll(() => page.evaluate(() => window.app.pages.watch.content?.title)).toBe('Current Test Programme');
+    await page.unroute('**/api/proxy/xtream/*/catchup/**');
+    await page.evaluate(() => window.app.pages.watch.stop({ saveHistory: false }));
+    await openGuideInThePast(page);
+
     await archived.click();
     await expect(page.locator('#modal')).toContainText('The provider keeps 2 days of this channel.');
     // Once the current stream is being closed for the start, closing the
