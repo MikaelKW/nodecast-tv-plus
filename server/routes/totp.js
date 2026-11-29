@@ -175,7 +175,10 @@ router.get('/status', limitSecurityRequests, auth.requireAuth, async (req, res) 
             enrollmentPending: Boolean(pending),
             recoveryCodesRemaining: twoFactorAuth.recoveryCodesRemaining(user),
             canEnroll: Boolean(user.passwordHash && totpService.isAvailable()),
-            accountType: user.passwordHash ? 'local' : 'sso'
+            accountType: user.passwordHash ? 'local' : 'sso',
+            // Lets an open enrollment-only tab notice that the requirement
+            // no longer applies, for example after it was turned off.
+            enrollmentRequired: await mfaRequirement.isEnrollmentRequired(user)
         });
     } catch {
         res.status(500).json({ error: 'Could not load two-factor status.' });

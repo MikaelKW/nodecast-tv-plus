@@ -316,6 +316,8 @@ async function testRequirement(secrets) {
         await assertBlocked(baseUrl, viewerJar, '/api/settings/');
         await assertBlocked(baseUrl, viewerJar, '/api/auth/2fa/requirement');
         await assertAllowed(baseUrl, viewerJar, '/api/auth/2fa/status');
+        assert.equal((await request(baseUrl, '/api/auth/2fa/status', { jar: viewerJar })).payload.enrollmentRequired, true,
+            'The own-account status reports the requirement to an open enrollment-only tab.');
         await assertAllowed(baseUrl, viewerJar, '/api/auth/passkeys');
         await assertAllowed(baseUrl, viewerJar, '/api/auth/me/mfa-onboarding', { method: 'PUT', body: {} });
         assert.equal(await enrollmentRequired(baseUrl, viewerJar), true, 'Answering the prompt does not lift the requirement.');
@@ -450,6 +452,8 @@ async function testRequirement(secrets) {
         viewerJar = await signIn(baseUrl, 'Viewer', passwords.Viewer);
         assert.equal(await enrollmentRequired(baseUrl, viewerJar), false);
         await assertAllowed(baseUrl, viewerJar, '/api/settings');
+        assert.equal((await request(baseUrl, '/api/auth/2fa/status', { jar: viewerJar })).payload.enrollmentRequired, false,
+            'Turning the requirement off is visible in the own-account status.');
 
         const again = await setRequirement(baseUrl, adminJar, true, {
             password: passwords.Admin, credentialType: 'recovery', credential: adminCodes[4]

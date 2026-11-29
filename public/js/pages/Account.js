@@ -57,17 +57,22 @@ class AccountPage {
         this.applySecurityStatus();
     }
 
-    // Keep the signed-in user in step with the loaded status. A factor added
-    // in another tab or on another device also ends required enrollment
-    // here, unless recovery codes are still on screen (completeEnrollment
-    // false); those finish when the user confirms they saved them.
+    // Keep the signed-in user in step with the loaded status. Required
+    // enrollment also ends here once the server no longer requires it: a
+    // factor was added in another tab or on another device, or the
+    // administrator turned the requirement off. While recovery codes are
+    // still on screen (completeEnrollment false), it ends when the user
+    // confirms they saved them.
     applySecurityStatus({ completeEnrollment = true } = {}) {
-        if (this.app?.currentUser && this.status) {
+        if (!this.status) return;
+        const enrollmentRequired = this.status.enrollmentRequired === true && !this.status.secondFactorEnabled;
+        if (this.app?.currentUser) {
             this.app.currentUser.twoFactorEnabled = Boolean(this.status.secondFactorEnabled);
             this.app.currentUser.totpEnabled = Boolean(this.status.enabled);
             this.app.currentUser.passkeyCount = this.status.passkeyCount || 0;
+            this.app.currentUser.mfaEnrollmentRequired = enrollmentRequired;
         }
-        if (completeEnrollment && this.app?.enrollmentOnly && this.status?.secondFactorEnabled) {
+        if (completeEnrollment && this.app?.enrollmentOnly && !enrollmentRequired) {
             this.app.finishRequiredEnrollment();
         }
     }

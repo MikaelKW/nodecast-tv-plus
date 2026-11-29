@@ -687,7 +687,34 @@ test('setup, source import, EPG, navigation, and playback work together', async 
     await expect(otherTabPage.locator('#page-mfa-onboarding')).not.toHaveClass(/active/);
     await otherTabContext.close();
 
+    // Turning the requirement off also releases a tab that is still on the
+    // required prompt, without a reload or an enrollment.
+    const policyOffPassword = `${password}-policy-off`;
+    expect((await page.request.post('/api/auth/users', {
+        data: {
+            username: 'required-policy-off',
+            password: policyOffPassword,
+            passwordConfirmation: policyOffPassword,
+            role: 'viewer'
+        }
+    })).status()).toBe(201);
+    const policyOffContext = await page.context().browser().newContext({ baseURL: new URL(page.url()).origin });
+    const policyOffPage = await policyOffContext.newPage();
+    await policyOffPage.goto('/login.html');
+    await policyOffPage.locator('#username').fill('required-policy-off');
+    await policyOffPage.locator('#password').fill(policyOffPassword);
+    await policyOffPage.getByRole('button', { name: 'Sign In', exact: true }).click();
+    await policyOffPage.waitForURL(url => !url.pathname.endsWith('/login.html'));
+    await policyOffPage.waitForFunction(() => window.app?.enrollmentOnly === true);
+    await expect(policyOffPage).toHaveURL(/#mfa-onboarding$/);
+
     await setRequirement(false, adminRecoveryCodes[1]);
+    await policyOffPage.getByRole('button', { name: 'Continue', exact: true }).click();
+    await policyOffPage.waitForFunction(() => window.app?.ready && window.app.enrollmentOnly !== true);
+    await policyOffPage.evaluate(() => window.app.ready);
+    await expect(policyOffPage.locator('#navbar-menu')).toBeVisible();
+    expect(await policyOffPage.evaluate(() => window.app.currentUser.mfaEnrollmentRequired)).toBe(false);
+    await policyOffContext.close();
     await expect(page.locator('#mfa-requirement-status')).toContainText('Not required.');
     await expect.poll(() => page.evaluate(() => window.app.currentUser.liveTvPreferences)).toEqual({
         layout: 'grouped',
