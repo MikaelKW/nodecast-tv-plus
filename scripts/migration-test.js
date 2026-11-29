@@ -42,6 +42,11 @@ const baselines = [
         version: '2.7.1',
         image: 'ghcr.io/mikaelkw/nodecast-tv-plus:2.7.1',
         kind: 'plus'
+    },
+    {
+        version: '2.7.2',
+        image: 'ghcr.io/mikaelkw/nodecast-tv-plus:2.7.2',
+        kind: 'plus'
     }
 ];
 
