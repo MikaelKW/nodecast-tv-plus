@@ -320,7 +320,9 @@ test('administrators can require two-factor authentication for local accounts', 
     await expect(viewerPage.locator('#mfa-onboarding-required-note')).toBeVisible();
     await expect(viewerPage.getByRole('button', { name: 'Skip for now' })).toBeHidden();
     await expect(viewerPage.getByText('MFA is recommended but optional.')).toBeHidden();
-    await expect(viewerPage.locator('#navbar-menu')).toBeHidden();
+    // Only the account menu remains in the navigation.
+    for (const link of await viewerPage.locator('#navbar-menu .nav-link').all()) await expect(link).toBeHidden();
+    await expect(viewerPage.locator('#account-menu-trigger')).toBeVisible();
     await viewerPage.evaluate(() => window.app.navigateTo('settings'));
     await expect(viewerPage.locator('#page-mfa-onboarding')).toHaveClass(/active/);
     await expect(viewerPage.locator('#page-settings')).not.toHaveClass(/active/);

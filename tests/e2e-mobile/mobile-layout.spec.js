@@ -273,7 +273,8 @@ test('mobile Safari can reach page content in portrait and landscape', async ({ 
     await expect(requiredPage).toHaveURL(/\/#mfa-onboarding$/);
     await expect(requiredPage.locator('.mfa-onboarding-eyebrow')).toHaveText('Required by your administrator');
     await expect(requiredPage.locator('#mfa-onboarding-skip')).toBeHidden();
-    await expect(requiredPage.locator('#mobile-menu-toggle')).toBeHidden();
+    // The menu only offers the account menu, so the account can still sign out.
+    await expect(requiredPage.locator('#mobile-menu-toggle')).toBeVisible();
     await scrollToBottom(requiredPage, '#page-mfa-onboarding');
     await expect(requiredPage.locator('#mfa-onboarding-required-note')).toBeInViewport();
     await requiredPage.setViewportSize({ width: 874, height: 402 });
@@ -285,6 +286,11 @@ test('mobile Safari can reach page content in portrait and landscape', async ({ 
     await requiredPage.setViewportSize({ width: 402, height: 874 });
     await expect(requiredPage.locator('#account-mfa-required')).toBeInViewport();
     await expect(requiredPage.getByRole('button', { name: 'Enable two-factor authentication' })).toBeVisible();
+    await requiredPage.locator('#mobile-menu-toggle').click();
+    for (const link of await requiredPage.locator('#navbar-menu .nav-link').all()) await expect(link).toBeHidden();
+    await requiredPage.locator('#account-menu-trigger').click();
+    await requiredPage.locator('#logout-btn').click();
+    await requiredPage.waitForURL(url => url.pathname.endsWith('/login.html'));
     await requiredContext.close();
 
     // The first administrator has no second factor and still has the full

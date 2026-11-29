@@ -567,7 +567,13 @@ test('setup, source import, EPG, navigation, and playback work together', async 
     await expect(requiredPage).toHaveURL(/\/#mfa-onboarding$/);
     await expect(requiredPage.locator('.mfa-onboarding-eyebrow')).toHaveText('Required by your administrator');
     await expect(requiredPage.getByRole('button', { name: 'Skip for now' })).toBeHidden();
-    await expect(requiredPage.locator('#navbar-menu')).toBeHidden();
+    // Application links are hidden, but the account menu keeps Logout reachable.
+    for (const link of await requiredPage.locator('#navbar-menu .nav-link').all()) await expect(link).toBeHidden();
+    await expect(requiredPage.locator('#account-menu-trigger')).toBeVisible();
+    await requiredPage.locator('#account-menu-trigger').click();
+    await expect(requiredPage.locator('#logout-btn')).toBeVisible();
+    await requiredPage.keyboard.press('Escape');
+    await expect(requiredPage.locator('#account-menu-popover')).toBeHidden();
     // Reloading on another page's address still leads to the prompt.
     await requiredPage.goto('/?required-check=1#live');
     await requiredPage.waitForFunction(() => window.app?.enrollmentOnly === true);
@@ -575,6 +581,7 @@ test('setup, source import, EPG, navigation, and playback work together', async 
     await requiredPage.getByRole('button', { name: 'Continue', exact: true }).click();
     await expect(requiredPage).toHaveURL(/#account$/);
     await expect(requiredPage.locator('#account-mfa-required')).toBeVisible();
+    await expect(requiredPage.locator('#account-menu-trigger')).toBeVisible();
     await requiredPage.getByRole('button', { name: 'Enable two-factor authentication' }).click();
     await requiredPage.locator('#account-password').fill(requiredPassword);
     await requiredPage.locator('#account-enroll-start-form').getByRole('button', { name: 'Continue' }).click();
