@@ -3430,12 +3430,16 @@ class WatchPage {
         // live playback opens the account's stream; stop() still cancels a
         // pending seek at once.
         let selection;
-        // Any channel selection or page change meanwhile wins, also when it
-        // selects the channel that was already current.
-        const isCurrent = () => this.app.currentPage === 'live'
-            && this.app.channelList?.selectionGeneration === selection;
+        let watchPlayback;
+        // Any channel selection or other playback meanwhile wins, also when
+        // it selects the channel that was already current. Leaving Live TV
+        // does not: the archive is already stopped, and live playback then
+        // continues in the background like other playback.
+        const isCurrent = () => this.app.channelList?.selectionGeneration === selection
+            && this._diagnosticPlayId === watchPlayback;
         const released = this.releaseProviderStreams({ isCurrent });
         this.stop({ saveHistory: false });
+        watchPlayback = this._diagnosticPlayId;
         this.app.navigateTo('live');
         selection = this.app.channelList?.selectionGeneration;
         await released;

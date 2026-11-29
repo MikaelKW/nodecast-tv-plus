@@ -1060,16 +1060,23 @@ class EpgGuide {
                 }
                 if (superseded()) return;
                 // From here the start is committed: closing the current
-                // stream cannot be undone, so the dialog closes first and
-                // only leaving the page still cancels the start. A provider
-                // account limited to one stream needs the current stream
-                // closed before the recording opens.
+                // stream cannot be undone, so the dialog closes first and the
+                // recording loads even if the viewer leaves the guide, in the
+                // background like other playback. Only another playback
+                // started meanwhile replaces it. A provider account limited
+                // to one stream needs the current stream closed before the
+                // recording opens.
                 close();
-                const stillOnPage = () => window.app?.currentPage === originPage;
-                await watchPage.releaseProviderStreams({ isCurrent: stillOnPage });
-                if (!stillOnPage()) return;
+                const watchPlayback = watchPage._diagnosticPlayId;
+                const liveSelection = window.app?.channelList?.selectionGeneration;
+                const replaced = () => watchPage._diagnosticPlayId !== watchPlayback
+                    || window.app?.channelList?.selectionGeneration !== liveSelection;
+                await watchPage.releaseProviderStreams({ isCurrent: () => !replaced() });
+                if (replaced()) return;
                 try {
-                    await watchPage.play(prepared.content, prepared.url);
+                    await watchPage.play(prepared.content, prepared.url, {
+                        navigate: window.app?.currentPage === originPage
+                    });
                 } catch (err) {
                     console.error('[TV Guide] Catch-up playback failed:', err);
                 }

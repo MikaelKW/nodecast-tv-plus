@@ -160,11 +160,18 @@ test('a past programme plays from the provider archive and can be sought', async
     });
     await page.locator('#modal-catchup-watch').click();
     await expect.poll(() => page.evaluate(() => window.__releasing)).toBe(1);
+    // Closing the dialog and even leaving the guide no longer cancel it: the
+    // programme starts in the background, as other playback continues there.
     await page.evaluate(() => document.getElementById('modal').classList.remove('active'));
+    await page.evaluate(() => window.app.navigateTo('home'));
     await page.evaluate(() => {
         window.app.pages.watch.pendingSessionTeardowns.clear();
         window.__finishStartTeardown();
     });
+    await expect.poll(() => page.evaluate(() => window.app.pages.watch.content?.title)).toBe('Archived Test Programme');
+    await expect.poll(() => page.evaluate(() => document.querySelector('#watch-video')?.currentTime || 0)).toBeGreaterThan(1);
+    expect(await page.evaluate(() => window.app.currentPage)).toBe('home');
+    await page.evaluate(() => window.app.navigateTo('watch'));
 
     await expect(page.locator('#page-watch')).toHaveClass(/active/);
     await expect(page.locator('#watch-title')).toHaveText('Archived Test Programme');
@@ -618,9 +625,13 @@ test('catch-up starts and seeks on a provider account limited to one stream', as
     // closed its provider connection.
     await page.locator('#watch-live-btn').click();
     await expect(page.locator('#page-live')).toHaveClass(/active/);
+    // Leaving Live TV while Watch live waits does not cancel it: the archive
+    // is already stopped, and live playback continues in the background.
+    await page.evaluate(() => window.app.navigateTo('home'));
     await expect.poll(() => slowDeletes).toBeGreaterThanOrEqual(2);
     await expect.poll(() => page.evaluate(() => document.querySelector('#video-player')?.currentTime || 0))
         .toBeGreaterThan(1);
+    expect(await page.evaluate(() => window.app.currentPage)).toBe('home');
     await page.unroute('**/api/transcode/*');
     await page.unroute('**/api/transcode/session');
 
