@@ -3340,11 +3340,12 @@ class WatchPage {
         // must start before it: the end itself plays the final second.
         const limit = Math.max(0, Math.min((duration || 0) - 1, archivedUntil));
         const target = Math.max(0, Math.min(Number(requestedTime) || 0, limit));
-        // Each seek supersedes earlier ones, also those still waiting for the
-        // provider; only the latest one may replace playback or clear state.
-        const seekGeneration = (this.catchupSeekGeneration || 0) + 1;
-        this.catchupSeekGeneration = seekGeneration;
-        const latestSeek = () => this.catchupSeekGeneration === seekGeneration;
+        // Each seek supersedes earlier seeks and committed guide starts that
+        // are still waiting, and is superseded by later ones: they share one
+        // counter. Only the latest may replace playback or clear state.
+        const seekGeneration = (this.catchupTransition || 0) + 1;
+        this.catchupTransition = seekGeneration;
+        const latestSeek = () => this.catchupTransition === seekGeneration;
 
         // Positions the current stream already holds are seeked in place,
         // unless that stream's session is already being deleted.
@@ -3383,13 +3384,22 @@ class WatchPage {
             try {
                 prepared = await this.prepareCatchup(channel, programme, { offset: target });
             } catch (error) {
-                if (superseded()) return;
+                if (superseded()) {
+                    // Cancelled before anything changed: the current stream
+                    // plays on, so its loading indicator goes, unless a newer
+                    // operation owns it.
+                    if (latestSeek()) this.hideLoading();
+                    return;
+                }
                 console.warn('[WatchPage] Catch-up seek failed:', error.message);
                 this.hideLoading();
                 this.updateTranscodeStatus('warning', 'Seek unavailable in the provider archive');
                 return;
             }
-            if (superseded()) return;
+            if (superseded()) {
+                if (latestSeek()) this.hideLoading();
+                return;
+            }
             // Releasing stops the current stream, so from here the reload is
             // completed even if the viewer leaves the Watch page meanwhile:
             // playback continues in the background as it would have.

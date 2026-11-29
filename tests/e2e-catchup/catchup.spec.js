@@ -168,6 +168,27 @@ test('a past programme plays from the provider archive and can be sought', async
     await expect.poll(() => page.evaluate(() => window.app.pages.watch.content?.title)).toBe('Current Test Programme');
     await page.waitForTimeout(2000);
     expect(await page.evaluate(() => window.app.pages.watch.content?.title)).toBe('Current Test Programme');
+
+    // A seek and then a guide start waiting behind the same deletion: the
+    // guide start is the later choice and plays.
+    await expect(page.locator('#page-watch')).toHaveClass(/active/);
+    await page.evaluate(() => {
+        window.app.pages.watch.pendingSessionTeardowns.add(new Promise(resolve => { window.__finishSeekStartTeardown = resolve; }));
+    });
+    const releasesBeforeSeek = await page.evaluate(() => window.__commitReleases);
+    await page.evaluate(() => { void window.app.pages.watch.seekToContentTime(300); });
+    await expect.poll(() => page.evaluate(() => window.__commitReleases)).toBe(releasesBeforeSeek + 1);
+    await openGuideInThePast(page);
+    await archived.click();
+    await page.locator('#modal-catchup-watch').click();
+    await expect.poll(() => page.evaluate(() => window.__commitReleases)).toBe(releasesBeforeSeek + 2);
+    await page.evaluate(() => {
+        window.app.pages.watch.pendingSessionTeardowns.clear();
+        window.__finishSeekStartTeardown();
+    });
+    await expect.poll(() => page.evaluate(() => window.app.pages.watch.content?.title)).toBe('Archived Test Programme');
+    await page.waitForTimeout(2000);
+    expect(await page.evaluate(() => window.app.pages.watch.content?.title)).toBe('Archived Test Programme');
     await page.evaluate(() => window.app.pages.watch.stop({ saveHistory: false }));
     await openGuideInThePast(page);
 
@@ -347,6 +368,21 @@ test('a past programme plays from the provider archive and can be sought', async
     expect((await watchState()).time).toBeGreaterThanOrEqual(2700);
     await page.unroute('**/api/probe?**');
     await page.unroute('**/api/proxy/xtream/*/catchup/**');
+
+    // Leaving the Watch page while the provider answers a paused seek
+    // cancels it and clears its loading indicator for the stream that stays.
+    await page.evaluate(() => document.querySelector('#watch-video').pause());
+    const spinnerSeek = await holdRequests('**/api/proxy/xtream/*/catchup/**', [1]);
+    await page.evaluate(() => { void window.app.pages.watch.seekToContentTime(600); });
+    await expect.poll(() => spinnerSeek.count).toBe(1);
+    await expect(page.locator('#watch-loading')).toHaveClass(/show/);
+    await page.evaluate(() => window.app.navigateTo('home'));
+    spinnerSeek.releases[1]();
+    await expect(page.locator('#watch-loading')).not.toHaveClass(/show/);
+    await page.unroute('**/api/proxy/xtream/*/catchup/**');
+    await page.evaluate(() => window.app.navigateTo('watch'));
+    await page.evaluate(() => document.querySelector('#watch-video').play());
+    await expect.poll(async () => (await watchState()).paused).toBe(false);
 
     // Leaving the Watch page while a seek waits for the current stream to
     // close completes the seek in the background instead of abandoning it.
