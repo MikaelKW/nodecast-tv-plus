@@ -643,6 +643,50 @@ test('setup, source import, EPG, navigation, and playback work together', async 
     await expect(requiredPage.locator('#two-factor-status-badge')).toHaveText('Enabled');
     await requiredContext.close();
 
+    // A factor added in another tab ends required enrollment in this one as
+    // soon as Account loads the status, without a manual reload.
+    const otherTabPassword = `${password}-other-tab`;
+    expect((await page.request.post('/api/auth/users', {
+        data: {
+            username: 'required-other-tab',
+            password: otherTabPassword,
+            passwordConfirmation: otherTabPassword,
+            role: 'viewer'
+        }
+    })).status()).toBe(201);
+    const otherTabContext = await page.context().browser().newContext({ baseURL: new URL(page.url()).origin });
+    const otherTabPage = await otherTabContext.newPage();
+    await otherTabPage.goto('/login.html');
+    await otherTabPage.locator('#username').fill('required-other-tab');
+    await otherTabPage.locator('#password').fill(otherTabPassword);
+    await otherTabPage.getByRole('button', { name: 'Sign In', exact: true }).click();
+    await otherTabPage.waitForURL(url => !url.pathname.endsWith('/login.html'));
+    await otherTabPage.waitForFunction(() => window.app?.enrollmentOnly === true);
+    await expect(otherTabPage).toHaveURL(/#mfa-onboarding$/);
+    const otherTabEnrollment = await otherTabContext.request.post('/api/auth/2fa/enroll', {
+        data: { password: otherTabPassword }
+    });
+    expect(otherTabEnrollment.status()).toBe(200);
+    const otherTabConfirmation = await otherTabContext.request.post('/api/auth/2fa/confirm', {
+        data: {
+            code: new OTPAuth.TOTP({
+                issuer: 'NodeCast TV Plus',
+                label: 'required-other-tab',
+                algorithm: 'SHA1',
+                digits: 6,
+                period: 30,
+                secret: OTPAuth.Secret.fromBase32((await otherTabEnrollment.json()).manualSecret)
+            }).generate()
+        }
+    });
+    expect(otherTabConfirmation.status()).toBe(200);
+    await otherTabPage.getByRole('button', { name: 'Continue', exact: true }).click();
+    await otherTabPage.waitForFunction(() => window.app?.ready && window.app.enrollmentOnly !== true);
+    await otherTabPage.evaluate(() => window.app.ready);
+    await expect(otherTabPage.locator('#navbar-menu')).toBeVisible();
+    await expect(otherTabPage.locator('#page-mfa-onboarding')).not.toHaveClass(/active/);
+    await otherTabContext.close();
+
     await setRequirement(false, adminRecoveryCodes[1]);
     await expect(page.locator('#mfa-requirement-status')).toContainText('Not required.');
     await expect.poll(() => page.evaluate(() => window.app.currentUser.liveTvPreferences)).toEqual({

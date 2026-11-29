@@ -54,6 +54,22 @@ class AccountPage {
         this.renderTwoFactor(status.status === 'rejected' ? status.reason : null);
         this.renderPasskeys(passkeys.status === 'rejected' ? passkeys.reason : null);
         this.renderRecoveryCodes();
+        this.applySecurityStatus();
+    }
+
+    // Keep the signed-in user in step with the loaded status. A factor added
+    // in another tab or on another device also ends required enrollment
+    // here, unless recovery codes are still on screen (completeEnrollment
+    // false); those finish when the user confirms they saved them.
+    applySecurityStatus({ completeEnrollment = true } = {}) {
+        if (this.app?.currentUser && this.status) {
+            this.app.currentUser.twoFactorEnabled = Boolean(this.status.secondFactorEnabled);
+            this.app.currentUser.totpEnabled = Boolean(this.status.enabled);
+            this.app.currentUser.passkeyCount = this.status.passkeyCount || 0;
+        }
+        if (completeEnrollment && this.app?.enrollmentOnly && this.status?.secondFactorEnabled) {
+            this.app.finishRequiredEnrollment();
+        }
     }
 
     passkeyUnavailableReason() {
@@ -527,17 +543,10 @@ class AccountPage {
             this.renderTwoFactor(status.status === 'rejected' ? status.reason : null);
             this.renderPasskeys(passkeys.status === 'rejected' ? passkeys.reason : null);
             this.renderRecoveryCodes();
+            // Recovery codes stay on screen until Done; then the full app starts.
+            this.applySecurityStatus({ completeEnrollment: false });
         } else {
             await this.loadStatus();
-        }
-        if (this.app?.currentUser && this.status) {
-            this.app.currentUser.twoFactorEnabled = Boolean(this.status.secondFactorEnabled);
-            this.app.currentUser.totpEnabled = Boolean(this.status.enabled);
-            this.app.currentUser.passkeyCount = this.status.passkeyCount || 0;
-        }
-        // Recovery codes stay on screen until Done; then the full app starts.
-        if (!keepFlow && this.app?.enrollmentOnly && this.status?.secondFactorEnabled) {
-            this.app.finishRequiredEnrollment();
         }
     }
 
