@@ -121,11 +121,12 @@ function buildTimeshiftUrl(source, streamId, providerStart, minutes, timeZone, c
  *
  * Returns true or false when a listing covers the time, and null when the
  * provider's guide does not say (no table, no matching listing, or a
- * programme still on air, which providers mark only once it has ended). The
- * caller then lets playback try, because the provider's guide need not match
- * the guide shown in the browser.
+ * programme still on air when the table was listed at `listedAt`, which
+ * providers mark only once it has ended). The caller then lets playback try,
+ * because the provider's guide need not match the guide shown in the
+ * browser.
  */
-function archiveListingStatus(table, startMs, now = Date.now()) {
+function archiveListingStatus(table, startMs, listedAt = Date.now()) {
     const listings = Array.isArray(table?.epg_listings) ? table.epg_listings : [];
     if (!Number.isFinite(startMs)) return null;
     let status = null;
@@ -135,13 +136,13 @@ function archiveListingStatus(table, startMs, now = Date.now()) {
         if (!Number.isFinite(from) || !Number.isFinite(to) || !(from <= startMs && startMs < to)) continue;
         const flag = listing.has_archive;
         if (flag === true || Number(flag) === 1) return true;
-        if (to <= now && (flag === false || flag === 0 || flag === '0')) status = false;
+        if (to <= listedAt && (flag === false || flag === 0 || flag === '0')) status = false;
     }
     return status;
 }
 
-function assertArchived(table, startMs, now = Date.now()) {
-    if (archiveListingStatus(table, startMs, now) !== false) return;
+function assertArchived(table, startMs, listedAt = Date.now()) {
+    if (archiveListingStatus(table, startMs, listedAt) !== false) return;
     const error = new Error('The provider archive does not have this programme.');
     error.statusCode = 404;
     throw error;

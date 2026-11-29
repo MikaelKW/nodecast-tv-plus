@@ -449,15 +449,18 @@ async function providerTimeZone(source) {
     return catchup.normalizeTimeZone(data?.server_info?.timezone);
 }
 
-// The provider's guide for one channel, with `has_archive` per programme.
-// It is only advisory: an error or an unexpected answer leaves the decision
-// to playback. Cached briefly so seeks within a programme reuse it.
+// The provider's guide for one channel, with `has_archive` per programme,
+// and when it was requested: a programme that was still on air then is not
+// marked yet, however long ago it has ended since. It is only advisory: an
+// error or an unexpected answer leaves the decision to playback. Cached
+// briefly so seeks within a programme reuse it.
 const ARCHIVE_TABLE_TTL_MS = 2 * 60 * 1000;
 const archiveTables = new Map();
 async function providerArchiveTable(source, streamId) {
     const key = `${source.id}:${streamId}`;
     const cached = archiveTables.get(key);
-    if (cached && Date.now() - cached.time < ARCHIVE_TABLE_TTL_MS) return cached.table;
+    if (cached && Date.now() - cached.time < ARCHIVE_TABLE_TTL_MS) return cached;
+    const time = Date.now();
     let table = null;
     try {
         table = await upstreamSingleFlight.run(`archive:${key}`, () => (
@@ -465,12 +468,13 @@ async function providerArchiveTable(source, streamId) {
         ));
     } catch (err) {
         logSafeError('Xtream archive guide lookup failed:', err);
-        return null;
+        return { time, table: null };
     }
+    const entry = { time, table };
     archiveTables.delete(key);
-    archiveTables.set(key, { time: Date.now(), table });
+    archiveTables.set(key, entry);
     while (archiveTables.size > 100) archiveTables.delete(archiveTables.keys().next().value);
-    return table;
+    return entry;
 }
 
 // Catch-up: the provider's recording of a past programme on an
@@ -498,10 +502,8 @@ router.get('/xtream/:sourceId/catchup/:streamId', limitUpstreamMetadata, async (
         // The provider's guide says whether it kept the programme. Opening
         // the recording itself to find out would take a second stream
         // connection while the current playback still holds one.
-        catchup.assertArchived(
-            await providerArchiveTable(resolved.source, channel.stream_id),
-            request.requestedStart
-        );
+        const archive = await providerArchiveTable(resolved.source, channel.stream_id);
+        catchup.assertArchived(archive.table, request.requestedStart, archive.time);
         res.json({
             url,
             providerStart: new Date(request.providerStart).toISOString(),

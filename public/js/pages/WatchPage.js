@@ -403,7 +403,7 @@ class WatchPage {
      * @param {Object} content - Movie or episode info
      * @param {string} streamUrl - Stream URL
      */
-    async play(content, streamUrl, { autoPlay = true, selections = null } = {}) {
+    async play(content, streamUrl, { autoPlay = true, selections = null, navigate = true } = {}) {
         // The paused start belongs to this request: a superseded request
         // finishing later must not clear it for the one that replaced it.
         const playRequest = (this._playRequestId || 0) + 1;
@@ -450,7 +450,7 @@ class WatchPage {
         this.nextEpisodeDismissed = false;
 
         // Navigate to watch page
-        this.app.navigateTo('watch', true);
+        if (navigate) this.app.navigateTo('watch', true);
 
         // Scroll to top
         document.getElementById('page-watch')?.scrollTo(0, 0);
@@ -3372,10 +3372,12 @@ class WatchPage {
         this.seekChanging = true;
         this.pendingSeekProgress = target;
         this.showLoading();
-        const superseded = () => !latestSeek()
+        // Replaced by a newer seek or another playback; before the current
+        // stream is released, leaving the Watch page also cancels the seek.
+        const replaced = () => !latestSeek()
             || this._diagnosticPlayId !== operationPlayId
-            || this.catchup?.programme !== programme
-            || this.app?.currentPage !== 'watch';
+            || this.catchup?.programme !== programme;
+        const superseded = () => replaced() || this.app?.currentPage !== 'watch';
         try {
             let prepared;
             try {
@@ -3388,8 +3390,11 @@ class WatchPage {
                 return;
             }
             if (superseded()) return;
-            await this.releaseProviderStreams({ isCurrent: () => !superseded() });
-            if (superseded()) return;
+            // Releasing stops the current stream, so from here the reload is
+            // completed even if the viewer leaves the Watch page meanwhile:
+            // playback continues in the background as it would have.
+            await this.releaseProviderStreams({ isCurrent: () => !replaced() });
+            if (replaced()) return;
             // Play/Pause and track or quality choices made while the provider
             // answered apply: read them when the new stream is committed.
             const selections = {
@@ -3402,7 +3407,8 @@ class WatchPage {
             };
             await this.play(prepared.content, prepared.url, {
                 autoPlay: this.isPlaybackIntended(),
-                selections
+                selections,
+                navigate: this.app?.currentPage === 'watch'
             });
         } catch (error) {
             if (error?.name !== 'AbortError') {

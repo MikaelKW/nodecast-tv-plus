@@ -313,6 +313,31 @@ test('a past programme plays from the provider archive and can be sought', async
     await page.unroute('**/api/probe?**');
     await page.unroute('**/api/proxy/xtream/*/catchup/**');
 
+    // Leaving the Watch page while a seek waits for the current stream to
+    // close completes the seek in the background instead of abandoning it.
+    await page.evaluate(() => {
+        const watch = window.app.pages.watch;
+        const release = watch.releaseProviderStreams.bind(watch);
+        window.__seekReleasing = 0;
+        watch.releaseProviderStreams = (...args) => {
+            window.__seekReleasing += 1;
+            return release(...args);
+        };
+        watch.pendingSessionTeardowns.add(new Promise(resolve => { window.__finishSeekTeardown = resolve; }));
+    });
+    await page.evaluate(() => { void window.app.pages.watch.seekToContentTime(1800); });
+    await expect.poll(() => page.evaluate(() => window.__seekReleasing)).toBe(1);
+    await page.evaluate(() => window.app.navigateTo('home'));
+    await page.evaluate(() => {
+        window.app.pages.watch.pendingSessionTeardowns.clear();
+        window.__finishSeekTeardown();
+    });
+    await expect.poll(async () => (await watchState()).time).toBeGreaterThanOrEqual(1800);
+    await expect.poll(async () => (await watchState()).time).toBeLessThan(2700);
+    await expect.poll(async () => (await watchState()).paused).toBe(false);
+    expect(await page.evaluate(() => window.app.currentPage)).toBe('home');
+    await page.evaluate(() => window.app.navigateTo('watch'));
+
     // The end of the programme is requested just before its stop, which the
     // server accepts, instead of an empty range.
     await page.evaluate(() => window.app.pages.watch.seekToContentTime(3600));
