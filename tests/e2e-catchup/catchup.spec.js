@@ -143,6 +143,34 @@ test('a past programme plays from the provider archive and can be sought', async
     await page.evaluate(() => document.getElementById('modal').classList.remove('active'));
     await openGuideInThePast(page);
 
+    // Two starts committed while the same session deletion is pending: the
+    // later choice plays, whichever finishes waiting first.
+    await page.evaluate(() => {
+        const watch = window.app.pages.watch;
+        const release = watch.releaseProviderStreams.bind(watch);
+        window.__commitReleases = 0;
+        watch.releaseProviderStreams = (...args) => {
+            window.__commitReleases += 1;
+            return release(...args);
+        };
+        watch.pendingSessionTeardowns.add(new Promise(resolve => { window.__finishSharedTeardown = resolve; }));
+    });
+    await archived.click();
+    await page.locator('#modal-catchup-watch').click();
+    await expect.poll(() => page.evaluate(() => window.__commitReleases)).toBe(1);
+    await current.click();
+    await page.locator('#modal-catchup-watch').click();
+    await expect.poll(() => page.evaluate(() => window.__commitReleases)).toBe(2);
+    await page.evaluate(() => {
+        window.app.pages.watch.pendingSessionTeardowns.clear();
+        window.__finishSharedTeardown();
+    });
+    await expect.poll(() => page.evaluate(() => window.app.pages.watch.content?.title)).toBe('Current Test Programme');
+    await page.waitForTimeout(2000);
+    expect(await page.evaluate(() => window.app.pages.watch.content?.title)).toBe('Current Test Programme');
+    await page.evaluate(() => window.app.pages.watch.stop({ saveHistory: false }));
+    await openGuideInThePast(page);
+
     await archived.click();
     await expect(page.locator('#modal')).toContainText('The provider keeps 2 days of this channel.');
     // Once the current stream is being closed for the start, closing the
