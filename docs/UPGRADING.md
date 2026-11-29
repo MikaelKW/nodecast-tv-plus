@@ -22,7 +22,7 @@ Catalogue items and categories are now identified by source, content type and pr
 Both conversions run automatically on the first start. No manual migration is required. Favorites, visibility settings, watch history and guide references are kept.
 
 - **Time.** The catalogue conversion runs before the application finishes starting and can take several minutes on large catalogues or slow storage. The log shows `Updating catalogue storage` when it starts and `Catalogue storage update done in … seconds` with the converted and removed-duplicate counts when it finishes. Later starts do not repeat it.
-- **Disk space.** The conversion temporarily needs extra free space on the data volume for the SQLite write-ahead log. The log is emptied afterwards, but the main `content.db` file can remain larger than before. Check free space before upgrading.
+- **Disk space.** The conversion temporarily needs extra free space on the data volume for the SQLite write-ahead log. The log is normally emptied afterwards. If the database is busy, cleanup is deferred and retried on a later start. The main `content.db` file can remain larger than before. Check free space before upgrading.
 - **Health checks.** The server does not answer requests, including `/api/health`, while the conversion runs. The image's health check allows a 20-second start period and then marks the container unhealthy after three failed checks at 30-second intervals. Docker's restart policy does not restart an unhealthy container by itself, but tools and orchestrators that restart unhealthy containers can interrupt the conversion. Give them a longer initial grace period for the first start after upgrading. An interrupted conversion is rolled back and runs again on the next start.
 
 After the conversion, the application continues with [startup readiness](STARTUP_READINESS.md): the sign-in page shows “Server is starting. Please wait.” until required catalogue preparation is complete.
@@ -51,7 +51,7 @@ The supported rollback is:
 
 Do not start v2.7.2 directly against data that v2.8.0 has converted. Such an in-place downgrade can create duplicate catalogue or Continue Watching entries and reset individual item or category visibility. Starting v2.8.0 again repairs old-format catalogue keys and duplicate categories, but cannot restore settings or progress lost while the older version ran.
 
-Restoring the backup also discards changes made after the upgrade, including new watch progress, settings, sign-in log entries, passkeys, and authenticator-app and recovery-code changes. v2.7.2 does not support passkeys: an account that relied only on a passkey as its second step could sign in with its password alone, and recovery codes changed in v2.8.0 are not recognized. This is another reason not to run v2.7.2 against converted data.
+Restoring the backup also discards changes made after the upgrade, including new watch progress, settings, sign-in log entries, passkeys, and authenticator-app and recovery-code changes. v2.7.2 does not support passkeys: an account that relied only on a passkey as its second step could sign in with its password alone. After a security change in v2.8.0, such as adding a passkey or regenerating recovery codes, existing recovery codes may no longer be recognized by v2.7.2. This is another reason not to run v2.7.2 against converted data.
 
 ### Configuration
 
