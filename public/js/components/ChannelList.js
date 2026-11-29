@@ -2334,6 +2334,9 @@ class ChannelList {
     async playChannelRecord(channel, playbackOptions = {}) {
         if (!channel) return;
 
+        // Counts every selection, also of the channel already selected, so
+        // a pending action can tell that a newer choice was made.
+        this.selectionGeneration = (this.selectionGeneration || 0) + 1;
         this.currentChannel = channel;
         window.app?.rememberLastLiveChannel(channel);
 

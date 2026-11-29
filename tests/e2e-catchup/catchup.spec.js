@@ -365,10 +365,39 @@ test('a past programme plays from the provider archive and can be sought', async
         await route.continue();
     });
     await page.evaluate(() => { void window.app.pages.watch.seekToContentTime(3000); });
+    // A selection made while Watch live waits for the archive to close wins,
+    // also when it selects the channel that is already current. A pending
+    // session deletion keeps Watch live waiting here.
+    await page.evaluate(sourceId => {
+        const channelList = window.app.channelList;
+        // Live TV was on this channel before the archive started.
+        channelList.currentChannel = channelList.currentChannel
+            || (channelList.guideChannels || channelList.channels)
+                .find(item => String(item.sourceId) === String(sourceId) && String(item.streamId) === '1501');
+        const play = channelList.playChannelRecord.bind(channelList);
+        window.__liveSelections = 0;
+        channelList.playChannelRecord = (...args) => {
+            window.__liveSelections += 1;
+            return play(...args);
+        };
+        window.app.pages.watch.pendingSessionTeardowns.add(new Promise(resolve => {
+            window.__finishTeardown = resolve;
+        }));
+    }, source.id);
     await page.locator('#watch-live-btn').click();
     await expect(page.locator('#page-live')).toHaveClass(/active/);
+    await page.evaluate(async () => {
+        const channelList = window.app.channelList;
+        // Reselect the channel that is already current.
+        await channelList.playChannelRecord(channelList.currentChannel);
+    });
+    await page.evaluate(() => {
+        window.app.pages.watch.pendingSessionTeardowns.clear();
+        window.__finishTeardown();
+    });
     releaseSeek();
     await page.waitForTimeout(2000);
+    expect(await page.evaluate(() => window.__liveSelections)).toBe(1);
     await page.unroute('**/api/proxy/xtream/*/catchup/**');
     await expect(page.locator('#page-live')).toHaveClass(/active/);
     await expect(page.locator('#page-watch')).not.toHaveClass(/active/);

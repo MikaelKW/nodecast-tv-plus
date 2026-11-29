@@ -3421,10 +3421,11 @@ class WatchPage {
         const released = this.releaseProviderStreams();
         this.stop({ saveHistory: false });
         this.app.navigateTo('live');
-        const liveChannel = this.app.channelList?.currentChannel;
+        const selection = this.app.channelList?.selectionGeneration;
         await released;
-        // Another channel or page chosen meanwhile wins.
-        if (this.app.currentPage !== 'live' || this.app.channelList?.currentChannel !== liveChannel) return;
+        // Any channel selection or page change meanwhile wins, also when it
+        // selects the channel that was already current.
+        if (this.app.currentPage !== 'live' || this.app.channelList?.selectionGeneration !== selection) return;
         try {
             await this.app.channelList?.playChannelRecord(channel);
         } catch (error) {
