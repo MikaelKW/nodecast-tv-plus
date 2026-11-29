@@ -305,6 +305,20 @@ async function testNewAccounts(secrets) {
             Enroller: false,
             PasskeyUser: false
         });
+
+        // Repeated updates are capped per account, and the cap for one
+        // account does not block another.
+        let limited = null;
+        for (let attempt = 0; attempt < 40 && !limited; attempt += 1) {
+            const repeated = await request(baseUrl, '/api/auth/me/mfa-onboarding', { method: 'PUT', jar: viewerJar, body: {} });
+            if (repeated.response.status === 429) limited = repeated;
+            else assert.equal(repeated.response.status, 200);
+        }
+        assert.ok(limited, 'Repeated MFA onboarding updates must be rate limited.');
+        assert.match(limited.payload.error, /Too many MFA onboarding updates/);
+        assert.ok(limited.response.headers.get('ratelimit-policy'), 'Rate-limited responses carry the policy header.');
+        const otherAccount = await request(baseUrl, '/api/auth/me/mfa-onboarding', { method: 'PUT', jar: secondAdminJar, body: {} });
+        assert.equal(otherAccount.response.status, 200, 'Another account keeps its own budget.');
     } catch (error) {
         if (server) console.error(server.getOutput());
         throw error;
