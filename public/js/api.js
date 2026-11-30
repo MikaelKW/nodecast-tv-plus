@@ -36,6 +36,7 @@ const API = {
         }
 
         if (!response.ok) {
+            if (typeof NodeCastStartup !== 'undefined' && NodeCastStartup.handleUnavailable(response, result)) throw new Error('Server is starting. Please wait.');
             // If unauthorized, redirect to login
             if (response.status === 401 && redirectOnUnauthorized) {
                 localStorage.removeItem('authToken');
@@ -59,6 +60,7 @@ const API = {
         delete: (id) => API.request('DELETE', `/sources/${id}`),
         toggle: (id) => API.request('POST', `/sources/${id}/toggle`),
         test: (id) => API.request('POST', `/sources/${id}/test`),
+        getAccount: (id, { refresh = false } = {}) => API.request('GET', `/sources/${id}/account${refresh ? '?refresh=1' : ''}`),
         sync: (id) => API.request('POST', `/sources/${id}/sync`), // Manual sync
         getStatus: () => API.request('GET', '/sources/status'), // Get all statuses
         estimate: (id) => API.request('GET', `/sources/${id}/estimate`), // Estimate M3U size
@@ -197,6 +199,18 @@ const API = {
         getSupportPreview: () => API.request('GET', '/diagnostics/support-preview')
     },
 
+    // Authentication audit log (admin only)
+    authLog: {
+        list: (filters = {}) => {
+            const params = new URLSearchParams();
+            for (const [key, value] of Object.entries(filters)) {
+                if (value !== undefined && value !== null && value !== '') params.set(key, String(value));
+            }
+            const query = params.toString();
+            return API.request('GET', `/auth-log${query ? `?${query}` : ''}`);
+        }
+    },
+
     // Users (admin only)
     users: {
         getAll: () => API.request('GET', '/auth/users'),
@@ -217,7 +231,16 @@ const API = {
         enroll: (data) => API.request('POST', '/auth/2fa/enroll', data, { redirectOnUnauthorized: false }),
         confirm: (code) => API.request('POST', '/auth/2fa/confirm', { code }, { redirectOnUnauthorized: false }),
         regenerateRecoveryCodes: (data) => API.request('POST', '/auth/2fa/recovery-codes', data, { redirectOnUnauthorized: false }),
-        disable: (data) => API.request('POST', '/auth/2fa/disable', data, { redirectOnUnauthorized: false })
+        disable: (data) => API.request('POST', '/auth/2fa/disable', data, { redirectOnUnauthorized: false }),
+        reauthPasskeyOptions: () => API.request('POST', '/auth/2fa/reauth/passkey-options', {}, { redirectOnUnauthorized: false })
+    },
+
+    passkeys: {
+        list: () => API.request('GET', '/auth/passkeys'),
+        registrationOptions: (data) => API.request('POST', '/auth/passkeys/registration/options', data, { redirectOnUnauthorized: false }),
+        register: (data) => API.request('POST', '/auth/passkeys/registration/verify', data, { redirectOnUnauthorized: false }),
+        rename: (id, name) => API.request('PATCH', `/auth/passkeys/${encodeURIComponent(id)}`, { name }, { redirectOnUnauthorized: false }),
+        remove: (id, data) => API.request('DELETE', `/auth/passkeys/${encodeURIComponent(id)}`, data, { redirectOnUnauthorized: false })
     }
 };
 
