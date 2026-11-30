@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { waitForApplicationReady } = require('./helpers/applicationReadiness');
 
 const projectRoot = path.join(__dirname, '..');
 const candidateImage = process.env.NODECAST_MIGRATION_CANDIDATE_IMAGE || 'nodecast-tv-plus:migration-test';
@@ -41,6 +42,11 @@ const baselines = [
     {
         version: '2.7.1',
         image: 'ghcr.io/mikaelkw/nodecast-tv-plus:2.7.1',
+        kind: 'plus'
+    },
+    {
+        version: '2.7.2',
+        image: 'ghcr.io/mikaelkw/nodecast-tv-plus:2.7.2',
         kind: 'plus'
     }
 ];
@@ -191,6 +197,9 @@ async function startContainer({ name, image, volume, jwtSecret, sessionSecret })
         'run', '-d', '--name', name,
         '-p', '127.0.0.1::3000',
         '-e', 'NODE_ENV=production',
+        // Keep the seeded catalogue fixed while checking the upgrade itself.
+        // Provider refresh behavior is exercised by the synchronization tests.
+        '-e', 'NODECAST_DISABLE_BACKGROUND_JOBS=true',
         '-e', `JWT_SECRET=${jwtSecret}`,
         '-v', `${volume}:/app/data`
     ];
@@ -419,6 +428,7 @@ async function runBaseline(baseline) {
             sessionSecret
         });
         await waitForVersion(plusUrl, expectedCandidateVersion);
+        await waitForApplicationReady(plusUrl, 45000);
         console.log(`Plus ${expectedCandidateVersion} is ready; verifying migrated records...`);
 
         const inheritedMe = await request(plusUrl, '/api/auth/me', baselineAuth);
