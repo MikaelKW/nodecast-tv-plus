@@ -4,6 +4,50 @@ All notable changes to NodeCast TV Plus are documented in this file.
 
 The project follows [Semantic Versioning](https://semver.org/). Historical notes below distinguish upstream development from formal NodeCast TV Plus releases.
 
+## [2.8.0] - 2026-12-01
+
+This release adds passkeys, an administrator sign-in activity log and a startup waiting screen, keeps catalogue entries and watch history with matching provider IDs separate, improves mobile playback and Live TV browsing, and includes dependency updates.
+
+### Added
+
+- Add passkeys for local accounts, both for passwordless sign-in and as a second step after password or SSO sign-in. Passkeys can be added, renamed and removed, and recovery codes are shared with authenticator-app two-factor authentication and remain single use. Passkeys are offered only when `APP_ORIGIN` is set to the HTTPS address used to open the application; `http://localhost` is accepted for local testing ([#545]). Thanks to @StevenVBeek.
+- Add an administrator-only sign-in activity log under **Settings > Logs**. It records local, SSO and two-factor sign-in outcomes with the time, account or attempted username, address and sign-in method, with filters and configurable bounded retention. Password, verification-code and recovery-code fields, passkey responses, session cookies and authentication tokens are excluded from recording. Attempted usernames are recorded as entered and can contain sensitive information entered in that field by mistake. The log is not included in Diagnostics support snapshots ([#543]). Thanks to @StevenVBeek.
+- Show "Server is starting. Please wait." on the sign-in page until required startup and catalogue preparation is complete, then continue automatically. The server enforces the same readiness check, slow or unavailable providers reach a bounded degraded state instead of blocking sign-in indefinitely, and later background synchronizations do not return the application to the waiting screen ([#572]).
+- Make the Live TV channel sidebar resizable with the mouse or keyboard. The width is remembered per browser and can be reset to the default; the mobile channel drawer is unchanged ([#542]). Thanks to @StevenVBeek.
+- Show administrator-only Xtream account status under **Settings > Sources**, including subscription status, expiry or trial information and provider-reported connection usage. Lookups are briefly cached, and missing usage information is shown as unknown ([#544]). Thanks to @StevenVBeek.
+- Add the [upgrade, backup and rollback guide](docs/UPGRADING.md) and documentation for sign-in activity, startup readiness, passkeys, the resizable sidebar and Xtream account status, with feature screenshots ([#605]). Thanks to @StevenVBeek.
+
+### Changed
+
+- Update the request-limiter and authenticator-app libraries, and update the configuration loader to dotenv 18. Standard Docker and `npm start` deployments need no changes; custom dotenv loading is covered in the [configuration notes](docs/CONFIGURATION.md) ([#580], [#496]).
+- Update browser-test tooling and CI workflow dependencies, update the CI security scanner, and let Dependabot open update pull requests for it ([#537], [#580], [#519], [#550], [#552]).
+- Add regression coverage for request-limiter keying, proxy trust and startup validation ([#586]). Thanks to @StevenVBeek.
+- Remove the unused historical `nodecast.patch` file from the repository and container build inputs ([#600]).
+- Extend migration coverage to the published Plus v2.7.2 baseline while retaining earlier supported baselines.
+
+### Fixed
+
+- Keep Xtream Live TV channels, movies and series with the same provider ID separate, including their categories. Existing catalogue data is converted automatically on the first start, and refreshing a source restores entries that were previously overwritten when the provider still supplies them. Originally reported upstream in [technomancer702/nodecast-tv#172] ([#590]). Thanks to @StevenVBeek for the browser regression test and provider fixture.
+- Keep watch history separate by account, source, content type and provider ID, so a movie and an episode with the same ID no longer share progress ([#584]). Thanks to @StevenVBeek.
+- Resolve sign-in before protected pages start loading. Signed-out and expired-session visits go to sign-in without a burst of rejected data requests that reverse-proxy protection tools could count as failed sign-ins ([#571]). Thanks to @Bodgers for the report.
+- Apply the same normalized client-address handling to password and passwordless passkey sign-in limits. Behind a reverse proxy named explicitly in `TRUST_PROXY`, each client has its own allowance, and failed password attempts for one account across clients of the same proxy are capped. Passwordless passkey sign-in keeps its separate per-address allowance. IPv4-mapped addresses are treated as IPv4 and IPv6 addresses are grouped per `/56` ([#589]). Thanks to @StevenVBeek.
+- Reopen the Live TV channel list on iPhone Safari after it is collapsed during playback, including in Private Browsing, without leaving a blank overlay over the video ([#568]).
+- Fit the Watch page to short portrait and landscape mobile screens, choose a usable fullscreen mode, keep captions and controls available, and stop mobile keyboards from capitalizing usernames ([#513]).
+- Bind HLS audio recovery to the active player and limit and combine recovery attempts, preserving playback position, pause state and captions ([#514]).
+- Remove retired or duplicate subtitle tracks and exclude metadata tracks while keeping language, Forced, SDH and CEA variants, Off and manual selections, and extraction offsets ([#515]).
+- Preserve H.264 packet integrity during MP4 remuxing ([#508]).
+- Cancel superseded Watch metadata requests so the latest Movie or Series selection stays current ([#517]).
+
+### Upgrade notes
+
+- Read the [upgrade, backup and rollback guide](docs/UPGRADING.md) before upgrading.
+- Back up and preserve the existing `/app/data` volume and deployment secrets before upgrading from 2.7.2. Preserve `TOTP_ENCRYPTION_KEY` when authenticator-app 2FA is in use or recovery codes were created before v2.8.0. When passkeys will be used, note the `APP_ORIGIN` value.
+- No manual database migration is required. Catalogue and watch-history identities are converted automatically on the first start. The catalogue conversion can take several minutes on large catalogues or slow storage and temporarily needs extra free disk space. Tools that restart unhealthy containers may need a longer initial grace period so the catalogue conversion can finish.
+- Refresh sources after upgrading to restore catalogue entries that an earlier version had overwritten. Watch progress that was already overwritten cannot be recovered.
+- Sign-in activity is recorded from the first start, kept for 90 days or up to 50,000 entries by default. Review the retention under **Settings > Logs**.
+- Reverse-proxy deployments that want separate sign-in allowances per client should set `TRUST_PROXY` to verified proxy addresses only. The default configuration keeps one allowance per connecting address.
+- To roll back, stop the upgraded container, restore the pre-upgrade data backup, and recreate the container with 2.7.2 and the original deployment secrets. Do not start 2.7.2 against data that 2.8.0 has converted. After an account-security change in 2.8.0, such as adding a passkey or regenerating recovery codes, existing recovery codes may no longer work on 2.7.2.
+
 ## [2.7.2] - 2026-11-02
 
 This maintenance release improves iPhone and iPad playback compatibility and updates dependencies to address security vulnerabilities.
@@ -648,3 +692,28 @@ For older published history, see the [upstream NodeCast TV releases](https://git
 [#498]: https://github.com/MikaelKW/nodecast-tv-plus/pull/498
 [#500]: https://github.com/MikaelKW/nodecast-tv-plus/pull/500
 [#520]: https://github.com/MikaelKW/nodecast-tv-plus/pull/520
+[#496]: https://github.com/MikaelKW/nodecast-tv-plus/pull/496
+[#508]: https://github.com/MikaelKW/nodecast-tv-plus/pull/508
+[#513]: https://github.com/MikaelKW/nodecast-tv-plus/pull/513
+[#514]: https://github.com/MikaelKW/nodecast-tv-plus/pull/514
+[#515]: https://github.com/MikaelKW/nodecast-tv-plus/pull/515
+[#517]: https://github.com/MikaelKW/nodecast-tv-plus/pull/517
+[#519]: https://github.com/MikaelKW/nodecast-tv-plus/pull/519
+[#537]: https://github.com/MikaelKW/nodecast-tv-plus/pull/537
+[#542]: https://github.com/MikaelKW/nodecast-tv-plus/pull/542
+[#543]: https://github.com/MikaelKW/nodecast-tv-plus/pull/543
+[#544]: https://github.com/MikaelKW/nodecast-tv-plus/pull/544
+[#545]: https://github.com/MikaelKW/nodecast-tv-plus/pull/545
+[#550]: https://github.com/MikaelKW/nodecast-tv-plus/pull/550
+[#552]: https://github.com/MikaelKW/nodecast-tv-plus/pull/552
+[#568]: https://github.com/MikaelKW/nodecast-tv-plus/pull/568
+[#571]: https://github.com/MikaelKW/nodecast-tv-plus/pull/571
+[#572]: https://github.com/MikaelKW/nodecast-tv-plus/pull/572
+[#580]: https://github.com/MikaelKW/nodecast-tv-plus/pull/580
+[#584]: https://github.com/MikaelKW/nodecast-tv-plus/pull/584
+[#586]: https://github.com/MikaelKW/nodecast-tv-plus/pull/586
+[#589]: https://github.com/MikaelKW/nodecast-tv-plus/pull/589
+[#590]: https://github.com/MikaelKW/nodecast-tv-plus/pull/590
+[#600]: https://github.com/MikaelKW/nodecast-tv-plus/pull/600
+[#605]: https://github.com/MikaelKW/nodecast-tv-plus/pull/605
+[technomancer702/nodecast-tv#172]: https://github.com/technomancer702/nodecast-tv/issues/172
