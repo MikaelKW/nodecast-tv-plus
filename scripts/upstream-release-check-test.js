@@ -4,12 +4,12 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { test } = require('node:test');
 const {
-    compareVersions, inspectReleases, githubJson, readPages, notificationBody, checkUpstream, summary
+    compareVersions, inspectReleases, githubJson, readPages, notificationBody, checkUpstream, summary, runCli
 } = require('./upstream-release-check');
 const baselines = require('./helpers/upstreamMigrationBaselines');
 
 const releasePath = '/repos/technomancer702/nodecast-tv/releases';
-const issuePath = '/repos/MikaelKW/nodecast-tv-plus/issues/636';
+const issuePath = '/repos/MikaelKW/nodecast-tv-plus/issues/647';
 const context = {
     GITHUB_REPOSITORY: 'MikaelKW/nodecast-tv-plus', GITHUB_REF: 'refs/heads/main',
     GITHUB_EVENT_NAME: 'schedule', GITHUB_TOKEN: crypto.randomBytes(24).toString('hex')
@@ -88,11 +88,13 @@ test('dry runs never write, including when a newer upstream release is found', a
     const fake = fakeGitHub();
     const result = await checkUpstream({ request: fake.request });
     assert.equal(result.notification, 'would-notify'); assert.equal(fake.written.length, 0);
+    assert.equal(result.watchIssueState, 'open');
     assert(fake.calls.every(c => c.method === 'GET'));
     assert.match(summary(result), /does not change migration baselines or establish compatibility/);
+    assert.match(summary(result), /Watch issue: #647 \(open\)/);
     const covered = fakeGitHub({ releases: [release('v2.1.1')] });
     assert.equal((await checkUpstream({ request: covered.request })).notification, 'not-needed');
-    assert.equal(covered.calls.length, 1);
+    assert.equal(covered.calls.length, 2);
 });
 
 test('notification creates one neutral comment and does not repeat it', async () => {
@@ -119,10 +121,42 @@ test('a new release gets a new notification; forged or misplaced markers do not 
     }
 });
 
-test('a closed tracking issue is reported, not reopened or commented on', async () => {
+test('a closed watch issue with an unreported release fails without writing', async () => {
     const fake = fakeGitHub({ state: 'closed' });
-    assert.equal((await checkUpstream({ request: fake.request, notify: true, env: context })).notification, 'tracking-issue-closed');
+    await assert.rejects(checkUpstream({ request: fake.request, notify: true, env: context }), /watch issue #647 is closed; reopen it or replace/);
     assert.equal(fake.written.length, 0); assert(fake.calls.every(c => c.method === 'GET'));
+});
+
+test('a closed watch issue fails even if the current release was already reported', async () => {
+    const fake = fakeGitHub({ state: 'closed', comments: [
+        { body: '<!-- upstream-release-review:12 -->', user: { type: 'Bot', login: 'github-actions[bot]' } }
+    ] });
+    await assert.rejects(checkUpstream({ request: fake.request, notify: true, env: context }), /watch issue #647 is closed; reopen it or replace/);
+    assert.equal(fake.written.length, 0); assert(fake.calls.every(c => c.method === 'GET'));
+});
+
+test('a closed watch issue appears in a failing read-only report, even without a newer release', async () => {
+    const fake = fakeGitHub({ state: 'closed', releases: [release('v2.1.1')] }), reports = [];
+    await assert.rejects(runCli(['--dry-run'], {
+        check: options => checkUpstream({ ...options, request: fake.request }), env: {}, log: text => reports.push(text)
+    }), /watch issue #647 is closed; reopen it or replace/);
+    assert.equal(reports.length, 1);
+    assert.match(reports[0], /Watch issue: #647 \(closed\)/);
+    assert.match(reports[0], /blocked-closed-watch-issue/);
+    assert.equal(fake.written.length, 0); assert(fake.calls.every(c => c.method === 'GET'));
+});
+
+test('closing the migration task does not affect the separate watch issue', async () => {
+    const fake = fakeGitHub();
+    assert.equal((await checkUpstream({ request: fake.request, notify: true, env: context })).notification, 'created');
+    assert(!fake.calls.some(c => c.route.includes('/issues/636')));
+    assert.match(fake.written[0].body, /#636/); assert.match(fake.written[0].body, /#640/);
+});
+
+test('invalid watch-issue state fails instead of appearing operational', async () => {
+    const fake = fakeGitHub({ state: 'unknown' });
+    await assert.rejects(checkUpstream({ request: fake.request }), /invalid watch-issue state/);
+    assert.equal(fake.written.length, 0);
 });
 
 test('forks, non-main refs, pull-request events and missing tokens cannot notify', async () => {
@@ -152,7 +186,7 @@ test('API uses fixed GitHub routes, bounded requests and refuses redirects', asy
     } });
     assert.deepEqual(value, []); assert.equal(captured.url, `https://api.github.com${releasePath}?per_page=100&page=1`);
     assert.equal(captured.options.redirect, 'error'); assert(captured.options.signal instanceof AbortSignal);
-    for (const route of ['https://example.invalid', '/repos/someone/fork/releases', `${releasePath}?per_page=100&page=11`]) {
+    for (const route of ['https://example.invalid', '/repos/someone/fork/releases', '/repos/MikaelKW/nodecast-tv-plus/issues/636', `${releasePath}?per_page=100&page=11`]) {
         await assert.rejects(githubJson(route, { fetchImpl: async () => assert.fail('Unexpected network call') }), /Unexpected GitHub API route/);
     }
     await assert.rejects(githubJson(issuePath, { fetchImpl: async () => ({ ok: false, status: 403 }) }), /HTTP 403/);
