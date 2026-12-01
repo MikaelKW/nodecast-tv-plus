@@ -30,6 +30,9 @@ class VideoPlayer {
         this._pendingConnectionRequest = null;
         this._pendingLeaseRequests = 0;
         this._xtreamStreamFormats = new Map();
+        // Transcode session deletions still waiting for the server.
+        this.pendingSessionTeardowns = new Set();
+        this.pendingSessionStarts = new Set();
         this.playbackLeaseId = this.getPlaybackLeaseId();
         this.playbackLeaseHeartbeatTimer = null;
         this.currentChannel = null;
@@ -765,7 +768,23 @@ class VideoPlayer {
         }
     }
 
-    async createTranscodeSession(url, options = {}, signal = null) {
+    /**
+     * Session start requests still waiting for the server. The server has
+     * already connected FFmpeg to the provider when it answers, so releasing
+     * the provider stream has to wait for them as well.
+     */
+    trackSessionStart(attempt) {
+        const settled = attempt.then(() => {}, () => {});
+        (this.pendingSessionStarts ||= new Set()).add(settled);
+        settled.finally(() => this.pendingSessionStarts.delete(settled));
+        return attempt;
+    }
+
+    createTranscodeSession(url, options = {}, signal = null) {
+        return this.trackSessionStart(this.requestTranscodeSession(url, options, signal));
+    }
+
+    async requestTranscodeSession(url, options = {}, signal = null) {
         console.log('[Player] Starting HLS transcode session...', options);
         const playId = this._playId;
         const res = await this.requestPlaybackResource('/api/transcode/session', {
@@ -894,10 +913,13 @@ class VideoPlayer {
             const sessionId = this.currentSessionId;
             this.currentSessionId = null;
             console.log('[Player] Stopping transcode session:', sessionId);
+            const teardown = fetch(NodeCastUrl.resolve(`/api/transcode/${sessionId}`), { method: 'DELETE' })
+                .catch(err => console.error('Failed to stop session:', err));
+            (this.pendingSessionTeardowns ||= new Set()).add(teardown);
             try {
-                await fetch(NodeCastUrl.resolve(`/api/transcode/${sessionId}`), { method: 'DELETE' });
-            } catch (err) {
-                console.error('Failed to stop session:', err);
+                await teardown;
+            } finally {
+                this.pendingSessionTeardowns.delete(teardown);
             }
         }
     }
