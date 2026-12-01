@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const os = require('node:os');
 const { test } = require('node:test');
 const {
     compareVersions, inspectReleases, githubJson, readPages, notificationBody, checkUpstream, summary, runCli
@@ -123,7 +124,9 @@ test('a new release gets a new notification; forged or misplaced markers do not 
 
 test('a closed watch issue with an unreported release fails without writing', async () => {
     const fake = fakeGitHub({ state: 'closed' });
-    await assert.rejects(checkUpstream({ request: fake.request, notify: true, env: context }), /watch issue #647 is closed; reopen it or replace/);
+    await assert.rejects(runCli(['--notify'], {
+        check: options => checkUpstream({ ...options, request: fake.request }), env: context, log: () => {}
+    }), /watch issue #647 is closed; reopen it or replace/);
     assert.equal(fake.written.length, 0); assert(fake.calls.every(c => c.method === 'GET'));
 });
 
@@ -131,7 +134,9 @@ test('a closed watch issue fails even if the current release was already reporte
     const fake = fakeGitHub({ state: 'closed', comments: [
         { body: '<!-- upstream-release-review:12 -->', user: { type: 'Bot', login: 'github-actions[bot]' } }
     ] });
-    await assert.rejects(checkUpstream({ request: fake.request, notify: true, env: context }), /watch issue #647 is closed; reopen it or replace/);
+    await assert.rejects(runCli(['--notify'], {
+        check: options => checkUpstream({ ...options, request: fake.request }), env: context, log: () => {}
+    }), /watch issue #647 is closed; reopen it or replace/);
     assert.equal(fake.written.length, 0); assert(fake.calls.every(c => c.method === 'GET'));
 });
 
@@ -201,4 +206,49 @@ test('failed reads and unconfirmed writes fail visibly', async () => {
         if (options?.method === 'POST') return {};
         return fake.request(route, options);
     } }), /did not confirm/);
+});
+
+test('report and comment versions are reconstructed numerically while tag links retain their prefix', () => {
+    for (const tag of ['v2.2.8', '2.2.8']) {
+        const result = { ...inspectReleases([release(tag)]), watchIssueState: 'open', notification: 'would-notify' };
+        assert.match(summary(result), /Newest stable upstream release: v2\.2\.8\./);
+        assert(notificationBody(result).includes(`[v2.2.8](https://github.com/technomancer702/nodecast-tv/releases/tag/${tag})`));
+    }
+    const result = { ...inspectReleases([]), watchIssueState: 'open', notification: 'not-needed' };
+    assert.throws(() => summary({ ...result, watchIssueState: 'injected text' }), /Invalid watch-issue state/);
+    assert.throws(() => summary({ ...result, notification: 'injected text' }), /Invalid notification state/);
+});
+
+function reportDirectory(t) {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nodecast-release-report-'));
+    t.after(() => {
+        assert.equal(path.dirname(directory), path.resolve(os.tmpdir()));
+        assert(path.basename(directory).startsWith('nodecast-release-report-'));
+        fs.rmSync(directory, { recursive: true, force: true });
+    });
+    return directory;
+}
+
+test('an API error carrying a report property cannot write or display that property', async t => {
+    const filename = path.join(reportDirectory(t), 'summary.md'), logs = [], fake = fakeGitHub();
+    const error = Object.assign(new Error('API request failed'), { report: 'untrusted attached report' });
+    await assert.rejects(runCli(['--dry-run'], {
+        check: options => checkUpstream({ ...options, request: async (route, requestOptions) => {
+            if (route === issuePath) throw error;
+            return fake.request(route, requestOptions);
+        } }), env: { GITHUB_STEP_SUMMARY: filename }, log: text => logs.push(text)
+    }), /API request failed/);
+    assert.deepEqual(logs, []); assert.equal(fs.existsSync(filename), false);
+    assert(fake.calls.every(c => c.method === 'GET'));
+});
+
+test('a closed watch issue writes its checked summary before the CLI fails', async t => {
+    const filename = path.join(reportDirectory(t), 'summary.md'), fake = fakeGitHub({ state: 'closed' }), logs = [];
+    await assert.rejects(runCli(['--dry-run'], {
+        check: options => checkUpstream({ ...options, request: fake.request }),
+        env: { GITHUB_STEP_SUMMARY: filename }, log: text => logs.push(text)
+    }), /watch issue #647 is closed; reopen it or replace/);
+    assert.equal(logs.length, 1); assert.equal(fs.readFileSync(filename, 'utf8'), logs[0]);
+    assert.match(logs[0], /Watch issue: #647 \(closed\)/);
+    assert.match(logs[0], /blocked-closed-watch-issue/); assert.equal(fake.written.length, 0);
 });
