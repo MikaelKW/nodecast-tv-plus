@@ -149,6 +149,16 @@ async function run() {
             assert.equal((await request(`${prefix}/${admins[0].id}`, 'PUT', admins[1], { role: 'invalid' })).status, 400);
         }
         assert.equal((await request(`/api/auth/users/${ordinary.id}`, 'PUT', admins[0], { username: 'EditedViewer' })).status, 200);
+        // Replacing a password through either route voids steps that the
+        // previous password authorized; other edits leave them valid.
+        const epoch = async () => db.userSecurity.authEpoch(await db.users.getById(ordinary.id));
+        for (const prefix of ['/api/auth/users', '/api/users']) {
+            const before = await epoch();
+            assert.equal((await request(`${prefix}/${ordinary.id}`, 'PUT', admins[0], { username: `Edited${prefix.length}` })).status, 200);
+            assert.equal(await epoch(), before, 'A username change must not void pending security steps.');
+            assert.equal((await request(`${prefix}/${ordinary.id}`, 'PUT', admins[0], { password: 'replacement-password' })).status, 200);
+            assert.equal(await epoch(), before + 1, `${prefix} must advance the security epoch when the password changes.`);
+        }
         assert.equal((await request(`/api/auth/users/${ordinary.id}`, 'DELETE', admins[0])).status, 200);
         // A route check must use current stored roles rather than JWT roles.
         await db.users.update(admins[1].id, { role: 'viewer' });
