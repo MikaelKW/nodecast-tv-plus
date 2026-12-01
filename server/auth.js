@@ -172,7 +172,7 @@ function configureLocalStrategy(getUserByUsername, verifyUserPassword) {
 /**
  * Configure Passport JWT Strategy for token-based authentication
  */
-function configureJwtStrategy(getUserById) {
+function configureJwtStrategy(getUserById, { describeAccess = null } = {}) {
     const options = {
         jwtFromRequest: ExtractJwt.fromExtractors([
             ExtractJwt.fromAuthHeaderAsBearerToken(),
@@ -189,7 +189,9 @@ function configureJwtStrategy(getUserById) {
                 return done(null, false);
             }
 
+            const access = describeAccess ? await describeAccess(user) : {};
             return done(null, {
+                ...access,
                 id: user.id,
                 username: user.username,
                 role: user.role
@@ -334,7 +336,27 @@ async function configureOidcStrategy(findUserByOidcId, findUserByEmail, createUs
 /**
  * Middleware: Require authentication using Passport JWT
  */
-const requireAuth = passport.authenticate('jwt', { session: false });
+const authenticateJwt = passport.authenticate('jwt', { session: false });
+let accessPolicy = null;
+
+/**
+ * Install a policy that can refuse authenticated requests, for example while
+ * an account must add a second factor. It returns null to continue or
+ * { status, body } to refuse.
+ */
+function setAccessPolicy(policy) {
+    accessPolicy = typeof policy === 'function' ? policy : null;
+}
+
+function enforceAccessPolicy(req, res, next) {
+    const denial = accessPolicy ? accessPolicy(req) : null;
+    if (!denial) return next();
+    return res.status(denial.status).json(denial.body);
+}
+
+// Express accepts an array wherever a middleware is expected, so routes keep
+// using requireAuth as before: Passport authenticates, then the policy runs.
+const requireAuth = Object.freeze([authenticateJwt, enforceAccessPolicy]);
 
 /**
  * Middleware: Require admin role
@@ -408,6 +430,7 @@ module.exports = {
     configureSessionSerialization,
     configureOidcStrategy,
     requireAuth,
+    setAccessPolicy,
     requireAdmin,
     requireSameOrigin,
     requireRole

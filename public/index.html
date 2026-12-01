@@ -12,7 +12,7 @@
   <meta name="description" content="Stream live TV, movies, and series with EPG support">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <script src="js/theme.js?v=1"></script>
-  <link rel="stylesheet" href="css/main.css?v=35">
+  <link rel="stylesheet" href="css/main.css?v=37">
   <link rel="stylesheet" href="css/startup.css?v=1">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -1074,6 +1074,22 @@
               <h3>User Management</h3>
               <p class="hint">Manage user accounts and permissions</p>
 
+              <div class="mfa-requirement-card" id="mfa-requirement-card">
+                <div class="setting-item">
+                  <div class="setting-info">
+                    <span class="setting-label" id="mfa-requirement-label">Require two-factor authentication for local accounts</span>
+                    <span class="setting-hint">Local accounts without a passkey or authenticator app must add one before
+                      they can use NodeCast TV Plus, and cannot remove their last one. SSO accounts follow their
+                      identity provider.</span>
+                  </div>
+                  <label class="setting-toggle">
+                    <input type="checkbox" id="mfa-requirement-toggle" disabled aria-labelledby="mfa-requirement-label">
+                    <span class="toggle-slider"></span>
+                  </label>
+                </div>
+                <p class="hint" id="mfa-requirement-status" role="status">Loading…</p>
+              </div>
+
               <div class="user-list-container">
                 <table class="user-table">
                   <thead>
@@ -1338,6 +1354,10 @@
         <div class="account-container">
           <h2>Account</h2>
           <p class="hint">Manage sign-in protection for this account.</p>
+          <p class="account-required-notice hidden" id="account-mfa-required" role="status">
+            Your administrator requires two-factor authentication. Add a passkey or an authenticator app below to
+            continue to NodeCast TV Plus.
+          </p>
 
           <section class="account-security-card" aria-labelledby="passkeys-heading">
             <div class="account-security-header">
@@ -1391,19 +1411,23 @@
           <p class="mfa-onboarding-eyebrow">One more security step</p>
           <h2 id="mfa-onboarding-heading" tabindex="-1">Protect your account with MFA</h2>
           <p class="mfa-onboarding-intro">
-            Multi-factor authentication adds an authenticator-app code after your password. It helps protect the
-            administrator account if the password is ever exposed.
+            Multi-factor authentication adds a second sign-in step, such as a passkey or an authenticator-app code.
+            It helps protect your account if the password is ever exposed.
           </p>
           <ul class="mfa-onboarding-benefits">
-            <li>Uses a standard authenticator app.</li>
+            <li>Choose the method that suits you on the Account page.</li>
             <li>Provides one-time recovery codes for safe backup access.</li>
-            <li>Can be disabled later from Account.</li>
+            <li class="mfa-onboarding-optional">Can be disabled later from Account.</li>
           </ul>
+          <p class="hint hidden" id="mfa-onboarding-required-note">
+            Your administrator requires two-factor authentication for this account. Add a passkey or an authenticator
+            app to continue, or sign out from the account menu.
+          </p>
           <div class="mfa-onboarding-actions">
             <button type="button" class="btn btn-primary" id="mfa-onboarding-continue">Continue</button>
             <button type="button" class="btn btn-secondary" id="mfa-onboarding-skip">Skip for now</button>
           </div>
-          <p class="hint">MFA is recommended but optional.</p>
+          <p class="hint mfa-onboarding-optional">MFA is recommended but optional.</p>
         </section>
 
         <div class="mfa-onboarding-dialog-backdrop hidden" id="mfa-onboarding-skip-dialog">
@@ -1731,7 +1755,7 @@
   <script src="js/passwordVisibility.js?v=1"></script>
   <script src="js/onboarding.js?v=1"></script>
   <script src="js/icons.js"></script>
-  <script src="js/api.js?v=11"></script>
+  <script src="js/api.js?v=12"></script>
   <script src="js/components/SubtitlePreferences.js?v=3"></script>
   <script src="js/components/VodDuration.js?v=1"></script>
   <script src="js/components/PlaybackQuality.js?v=1"></script>
@@ -1749,13 +1773,13 @@
   <script src="js/pages/SeriesPage.js?v=3"></script>
   <script src="js/components/DiagnosticsPanel.js?v=4"></script>
   <script src="js/components/AuthLogPanel.js?v=5"></script>
-  <script src="js/pages/Settings.js?v=15"></script>
+  <script src="js/pages/Settings.js?v=17"></script>
   <script src="js/passkeys.js?v=2"></script>
   <script src="js/verificationFields.js?v=2"></script>
-  <script src="js/pages/Account.js?v=6"></script>
-  <script src="js/pages/MfaOnboarding.js?v=1"></script>
+  <script src="js/pages/Account.js?v=11"></script>
+  <script src="js/pages/MfaOnboarding.js?v=3"></script>
   <script src="js/pages/WatchPage.js?v=16"></script>
-  <script src="js/app.js?v=14"></script>
+  <script src="js/app.js?v=17"></script>
 </body>
 
 </html>

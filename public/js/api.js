@@ -37,6 +37,9 @@ const API = {
 
         if (!response.ok) {
             if (typeof NodeCastStartup !== 'undefined' && NodeCastStartup.handleUnavailable(response, result)) throw new Error('Server is starting. Please wait.');
+            // An administrator started requiring two-factor authentication
+            // while the application was open: reload into enrollment.
+            if (response.status === 403 && result?.code === 'MFA_ENROLLMENT_REQUIRED') API.reloadForRequiredEnrollment();
             // If unauthorized, redirect to login
             if (response.status === 401 && redirectOnUnauthorized) {
                 localStorage.removeItem('authToken');
@@ -47,6 +50,18 @@ const API = {
         }
 
         return result;
+    },
+
+    reloadForRequiredEnrollment() {
+        if (window.app?.enrollmentOnly) return;
+        try {
+            const last = Number(sessionStorage.getItem('nodecastEnrollmentReload')) || 0;
+            if (Date.now() - last < 10000) return;
+            sessionStorage.setItem('nodecastEnrollmentReload', String(Date.now()));
+        } catch {
+            // Without session storage the reload is still safe to attempt once.
+        }
+        window.location.reload();
     },
 
     // Sources
@@ -223,7 +238,8 @@ const API = {
     account: {
         updateSubtitlePreferences: (data) => API.request('PUT', '/auth/me/subtitle-preferences', data),
         updateLiveTvPreferences: (data) => API.request('PUT', '/auth/me/live-tv-preferences', data),
-        updateLastLiveChannel: (data) => API.request('PUT', '/auth/me/last-live-channel', data)
+        updateLastLiveChannel: (data) => API.request('PUT', '/auth/me/last-live-channel', data),
+        completeMfaOnboarding: () => API.request('PUT', '/auth/me/mfa-onboarding', {}, { redirectOnUnauthorized: false })
     },
 
     twoFactor: {
@@ -232,7 +248,9 @@ const API = {
         confirm: (code) => API.request('POST', '/auth/2fa/confirm', { code }, { redirectOnUnauthorized: false }),
         regenerateRecoveryCodes: (data) => API.request('POST', '/auth/2fa/recovery-codes', data, { redirectOnUnauthorized: false }),
         disable: (data) => API.request('POST', '/auth/2fa/disable', data, { redirectOnUnauthorized: false }),
-        reauthPasskeyOptions: () => API.request('POST', '/auth/2fa/reauth/passkey-options', {}, { redirectOnUnauthorized: false })
+        reauthPasskeyOptions: () => API.request('POST', '/auth/2fa/reauth/passkey-options', {}, { redirectOnUnauthorized: false }),
+        requirement: () => API.request('GET', '/auth/2fa/requirement'),
+        setRequirement: (data) => API.request('PUT', '/auth/2fa/requirement', data, { redirectOnUnauthorized: false })
     },
 
     passkeys: {

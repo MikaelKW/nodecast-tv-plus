@@ -6,19 +6,28 @@ class AccountPage {
         this.status = null;
         this.passkeys = null;
         this.recoveryCodes = [];
-        this.enrollOnNextShow = false;
+        this.methodChoiceOnNextShow = false;
     }
 
     async show() {
+        document.getElementById('account-mfa-required')?.classList.toggle('hidden', this.app?.enrollmentOnly !== true);
         await this.loadStatus();
-        if (this.enrollOnNextShow) {
-            this.enrollOnNextShow = false;
-            if (!this.status?.enabled && this.status?.canEnroll) this.openEnrollment();
+        if (this.methodChoiceOnNextShow) {
+            this.methodChoiceOnNextShow = false;
+            this.focusMethodChoice();
         }
     }
 
-    requestEnrollmentOnNextShow() {
-        this.enrollOnNextShow = true;
+    // MFA onboarding lands here so the account can choose between the
+    // available methods instead of being sent into one of them.
+    requestMethodChoiceOnNextShow() {
+        this.methodChoiceOnNextShow = true;
+    }
+
+    focusMethodChoice() {
+        const firstMethod = document.querySelector('#passkeys-actions .btn-primary, #two-factor-actions .btn-primary');
+        firstMethod?.focus({ preventScroll: true });
+        document.querySelector('#page-account .account-container')?.scrollIntoView({ block: 'start' });
     }
 
     hide() {
@@ -45,6 +54,27 @@ class AccountPage {
         this.renderTwoFactor(status.status === 'rejected' ? status.reason : null);
         this.renderPasskeys(passkeys.status === 'rejected' ? passkeys.reason : null);
         this.renderRecoveryCodes();
+        this.applySecurityStatus();
+    }
+
+    // Keep the signed-in user in step with the loaded status. Required
+    // enrollment also ends here once the server no longer requires it: a
+    // factor was added in another tab or on another device, or the
+    // administrator turned the requirement off. While recovery codes are
+    // still on screen (completeEnrollment false), it ends when the user
+    // confirms they saved them.
+    applySecurityStatus({ completeEnrollment = true } = {}) {
+        if (!this.status) return;
+        const enrollmentRequired = this.status.enrollmentRequired === true && !this.status.secondFactorEnabled;
+        if (this.app?.currentUser) {
+            this.app.currentUser.twoFactorEnabled = Boolean(this.status.secondFactorEnabled);
+            this.app.currentUser.totpEnabled = Boolean(this.status.enabled);
+            this.app.currentUser.passkeyCount = this.status.passkeyCount || 0;
+            this.app.currentUser.mfaEnrollmentRequired = enrollmentRequired;
+        }
+        if (completeEnrollment && this.app?.enrollmentOnly && !enrollmentRequired) {
+            this.app.finishRequiredEnrollment();
+        }
     }
 
     passkeyUnavailableReason() {
@@ -74,7 +104,11 @@ class AccountPage {
         if (this.status.enabled) {
             this.setBadge(badge, 'Enabled', 'enabled');
             message.textContent = 'An authenticator-app code is accepted after your password.';
+            // Replacing in place keeps the account protected, so it stays
+            // available when the administrator requires two-factor
+            // authentication and disabling the only factor is refused.
             actions.append(
+                this.actionButton('Replace authenticator app', () => this.openEnrollment()),
                 this.actionButton('Disable two-factor authentication', () => this.openProtectedAction('disable'), 'btn-error')
             );
             return;
@@ -319,10 +353,16 @@ class AccountPage {
         const form = event.currentTarget;
         const submit = form.querySelector('[type="submit"]');
         this.setBusy(submit, true);
+        const replacing = Boolean(this.status?.enabled);
         try {
             const result = await API.twoFactor.confirm(document.getElementById('account-confirm-code').value);
             if (result.recoveryCodes?.length) {
                 this.showRecoveryCodes(result.recoveryCodes, 'Two-factor authentication is enabled');
+            } else if (replacing) {
+                this.showDone(
+                    'Authenticator app replaced',
+                    'Codes from the previous authenticator app no longer work. Your existing recovery codes remain valid.'
+                );
             } else {
                 this.showDone('Two-factor authentication is enabled', 'Your existing recovery codes remain valid.');
             }
@@ -508,13 +548,10 @@ class AccountPage {
             this.renderTwoFactor(status.status === 'rejected' ? status.reason : null);
             this.renderPasskeys(passkeys.status === 'rejected' ? passkeys.reason : null);
             this.renderRecoveryCodes();
+            // Recovery codes stay on screen until Done; then the full app starts.
+            this.applySecurityStatus({ completeEnrollment: false });
         } else {
             await this.loadStatus();
-        }
-        if (this.app?.currentUser && this.status) {
-            this.app.currentUser.twoFactorEnabled = Boolean(this.status.secondFactorEnabled);
-            this.app.currentUser.totpEnabled = Boolean(this.status.enabled);
-            this.app.currentUser.passkeyCount = this.status.passkeyCount || 0;
         }
     }
 

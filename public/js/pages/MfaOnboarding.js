@@ -17,8 +17,20 @@ class MfaOnboardingPage {
     }
 
     show() {
+        this.applyRequirement(this.app.enrollmentOnly === true);
         document.body.classList.add('mfa-onboarding-active');
         document.getElementById('mfa-onboarding-heading')?.focus({ preventScroll: true });
+    }
+
+    // When the administrator requires MFA the prompt cannot be skipped.
+    applyRequirement(required) {
+        this.page?.classList.toggle('mfa-onboarding-required', required);
+        document.getElementById('mfa-onboarding-skip')?.classList.toggle('hidden', required);
+        const eyebrow = document.querySelector('#page-mfa-onboarding .mfa-onboarding-eyebrow');
+        if (eyebrow) eyebrow.textContent = required ? 'Required by your administrator' : 'One more security step';
+        document.getElementById('mfa-onboarding-required-note')?.classList.toggle('hidden', !required);
+        document.querySelectorAll('#page-mfa-onboarding .mfa-onboarding-optional')
+            .forEach(element => element.classList.toggle('hidden', required));
     }
 
     hide() {
@@ -26,14 +38,34 @@ class MfaOnboardingPage {
         this.closeSkipDialog(false);
     }
 
-    continueToEnrollment() {
+    async recordChoice() {
         NodeCastOnboarding.completeMfaPrompt();
-        this.app.pages.account.requestEnrollmentOnNextShow();
+        const user = this.app.currentUser;
+        if (user?.mfaOnboardingPending !== true) return;
+        user.mfaOnboardingPending = false;
+        try {
+            await API.account.completeMfaOnboarding();
+        } catch (err) {
+            // The prompt may return on a later visit, but saving the choice
+            // must never keep the account out of the application.
+            console.warn('[Onboarding] Unable to save the MFA prompt choice:', err.message);
+        }
+    }
+
+    async continueToEnrollment() {
+        if (this.recording) return;
+        this.recording = true;
+        try {
+            await this.recordChoice();
+        } finally {
+            this.recording = false;
+        }
+        this.app.pages.account.requestMethodChoiceOnNextShow();
         this.app.navigateTo('account', true);
     }
 
     openSkipDialog() {
-        if (!this.dialog) return;
+        if (!this.dialog || this.app.enrollmentOnly) return;
         this.dialog.classList.remove('hidden');
         document.getElementById('mfa-onboarding-skip-confirm')?.focus();
     }
@@ -44,8 +76,14 @@ class MfaOnboardingPage {
         if (restoreFocus) document.getElementById('mfa-onboarding-skip')?.focus();
     }
 
-    finishSkip() {
-        NodeCastOnboarding.completeMfaPrompt();
+    async finishSkip() {
+        if (this.recording) return;
+        this.recording = true;
+        try {
+            await this.recordChoice();
+        } finally {
+            this.recording = false;
+        }
         this.closeSkipDialog(false);
         this.app.navigateTo('home', true);
     }

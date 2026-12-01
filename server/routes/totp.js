@@ -8,6 +8,7 @@ const passkeyService = require('../services/passkeyService');
 const twoFactorAuth = require('../services/twoFactorAuth');
 const { twoFactorLimiter } = require('../services/authRateLimiter');
 const authAudit = require('../services/authAudit');
+const mfaRequirement = require('../services/mfaRequirement');
 const {
     REAUTH_PASSKEY_PURPOSE,
     createSecurityRequestLimiter,
@@ -174,7 +175,10 @@ router.get('/status', limitSecurityRequests, auth.requireAuth, async (req, res) 
             enrollmentPending: Boolean(pending),
             recoveryCodesRemaining: twoFactorAuth.recoveryCodesRemaining(user),
             canEnroll: Boolean(user.passwordHash && totpService.isAvailable()),
-            accountType: user.passwordHash ? 'local' : 'sso'
+            accountType: user.passwordHash ? 'local' : 'sso',
+            // Lets an open enrollment-only tab notice that the requirement
+            // no longer applies, for example after it was turned off.
+            enrollmentRequired: await mfaRequirement.isEnrollmentRequired(user)
         });
     } catch {
         res.status(500).json({ error: 'Could not load two-factor status.' });
@@ -284,9 +288,16 @@ router.post('/disable', limitSecurityRequests, auth.requireAuth, async (req, res
         const user = await db.users.getById(req.user.id);
         if (!user || !twoFactorAuth.hasEnabledTotp(user)) return res.status(400).json({ error: 'Two-factor authentication is not enabled.' });
         const verifiedAuthEpoch = db.userSecurity.authEpoch(user);
+        const requirementEnforceable = mfaRequirement.methodsAvailable();
+        // Refuse before verifying, so a recovery code is not spent on a
+        // removal that the requirement does not allow.
+        db.userSecurity.assertTotpRemovable(user, await db.settings.getStrict(), requirementEnforceable);
         if (!await verifyPasswordReauthentication(req, res, user)) return;
         if (!await verifyExistingFactor(req, res, user)) return;
-        const result = await db.users.disableTotp(user.id, { expectedAuthEpoch: verifiedAuthEpoch });
+        const result = await db.users.disableTotp(user.id, {
+            expectedAuthEpoch: verifiedAuthEpoch,
+            requirementEnforceable
+        });
         res.json({ success: true, secondFactorEnabled: Boolean(result?.secondFactorEnabled) });
     } catch (error) {
         respondError(res, error, 'Could not disable two-factor authentication.');
@@ -312,6 +323,53 @@ router.delete('/admin/:id', limitSecurityRequests, auth.requireAuth, auth.requir
         res.json({ success: true });
     } catch (error) {
         respondError(res, error, 'Could not reset two-factor authentication.');
+    }
+});
+
+/**
+ * Administrator setting: require local accounts to add a passkey or an
+ * authenticator app. SSO accounts rely on their identity provider.
+ */
+router.get('/requirement', limitSecurityRequests, auth.requireAuth, auth.requireAdmin, async (req, res) => {
+    try {
+        res.json(await mfaRequirement.describe());
+    } catch {
+        res.status(500).json({ error: 'Could not load the two-factor requirement.' });
+    }
+});
+
+router.put('/requirement', limitSecurityRequests, auth.requireAuth, auth.requireAdmin, async (req, res) => {
+    try {
+        if (typeof req.body?.required !== 'boolean') {
+            return res.status(400).json({ error: 'required must be true or false.' });
+        }
+        // Report a requirement that could never be met before asking for credentials.
+        if (req.body.required && !mfaRequirement.methodsAvailable()) {
+            return res.status(409).json({
+                code: 'MFA_METHODS_UNAVAILABLE',
+                error: 'Two-factor authentication cannot be required because no method is available on this server. Configure TOTP_ENCRYPTION_KEY or passkeys first.'
+            });
+        }
+        const admin = await db.users.getById(req.user.id);
+        if (!admin) return res.status(404).json({ error: 'User not found' });
+        if (!admin.passwordHash) {
+            return res.status(400).json({ error: 'Only local administrator accounts can change this setting.' });
+        }
+        const verifiedAuthEpoch = db.userSecurity.authEpoch(admin);
+        if (!await verifyPasswordReauthentication(req, res, admin)) return;
+        if (!await verifyExistingFactor(req, res, admin)) return;
+
+        await db.settings.setLocalMfaRequired(req.body.required, {
+            actorId: admin.id,
+            actorAuthEpoch: verifiedAuthEpoch,
+            methodsAvailable: mfaRequirement.methodsAvailable()
+        });
+        res.json(await mfaRequirement.describe());
+    } catch (error) {
+        if (error.code === 'MFA_METHODS_UNAVAILABLE' || error.code === 'ADMIN_SECOND_FACTOR_REQUIRED') {
+            return res.status(409).json({ code: error.code, error: error.message });
+        }
+        respondError(res, error, 'Could not change the two-factor requirement.');
     }
 });
 
