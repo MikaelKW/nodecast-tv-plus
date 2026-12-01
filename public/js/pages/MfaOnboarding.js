@@ -18,11 +18,15 @@ class MfaOnboardingPage {
 
     show() {
         document.body.classList.add('mfa-onboarding-active');
+        // The prompt must be finished through Continue or Skip, so the brand
+        // stops being a link to Home until then, like the hidden navigation.
+        document.getElementById('navbar-brand')?.removeAttribute('href');
         document.getElementById('mfa-onboarding-heading')?.focus({ preventScroll: true });
     }
 
     hide() {
         document.body.classList.remove('mfa-onboarding-active');
+        document.getElementById('navbar-brand')?.setAttribute('href', '#home');
         this.closeSkipDialog(false);
     }
 
