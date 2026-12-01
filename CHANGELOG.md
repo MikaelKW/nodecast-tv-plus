@@ -4,7 +4,7 @@ All notable changes to NodeCast TV Plus are documented in this file.
 
 The project follows [Semantic Versioning](https://semver.org/). Historical notes below distinguish upstream development from formal NodeCast TV Plus releases.
 
-## [2.8.0] - 2026-11-30
+## [2.8.0] - 2026-12-01
 
 This release adds passkeys, an administrator sign-in activity log and a startup waiting screen, keeps catalogue entries and watch history with matching provider IDs separate, improves mobile playback and Live TV browsing, and includes dependency updates.
 
