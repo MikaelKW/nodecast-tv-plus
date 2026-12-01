@@ -87,13 +87,15 @@ async function readPages(request, route) {
 
 function notificationBody(result, matrix = baselines) {
     const release = result.latest;
+    const version = versionParts(release.tag_name).join('.');
+    const tag = (release.tag_name.startsWith('v') ? 'v' : '') + version;
     return [
-        `<!-- upstream-release-review:${release.id} -->`,
+        `<!-- upstream-release-review:${Number(release.id)} -->`,
         '### Upstream release available for review',
         '',
-        `[${release.tag_name}](https://github.com/${upstream}/releases/tag/${encodeURIComponent(release.tag_name)}) is newer than the highest pinned upstream migration baseline (${result.highestBaseline}).`,
+        `[v${version}](https://github.com/${upstream}/releases/tag/${tag}) is newer than the highest pinned upstream migration baseline (${versionParts(result.highestBaseline).join('.')}).`,
         '',
-        `Current upstream baselines: ${matrix.map(b => `\`${b.version}\``).join(', ')}.`,
+        `Current upstream baselines: ${matrix.map(b => `\`${versionParts(b.version).join('.')}\``).join(', ')}.`,
         '',
         'Review paths:',
         '- Migration compatibility and version-specific coverage: #636, or its successor migration task.',
@@ -116,11 +118,9 @@ async function checkUpstream({ request, matrix = baselines, notify = false, env 
     const result = inspectReleases(await readPages(request, releasePath), matrix);
     const issue = await request(issuePath);
     if (!['open', 'closed'].includes(issue.state)) throw new Error('GitHub returned an invalid watch-issue state.');
-    result.watchIssueState = issue.state;
+    result.watchIssueState = issue.state === 'open' ? 'open' : 'closed';
     if (issue.state === 'closed') {
-        const error = new Error(`Upstream release watch issue #${issueNumber} is closed; reopen it or replace the configured watch issue.`);
-        error.report = summary({ ...result, notification: 'blocked-closed-watch-issue' });
-        throw error;
+        return { ...result, notification: 'blocked-closed-watch-issue' };
     }
     let notification = 'not-needed';
     if (result.needsReview) {
@@ -139,12 +139,19 @@ async function checkUpstream({ request, matrix = baselines, notify = false, env 
 }
 
 function summary(result) {
+    if (!['open', 'closed'].includes(result.watchIssueState)) throw new Error('Invalid watch-issue state for report.');
+    const state = result.watchIssueState === 'open' ? 'open' : 'closed';
+    const notifications = {
+        'not-needed': 'not-needed', 'already-recorded': 'already-recorded', 'would-notify': 'would-notify',
+        created: 'created', 'blocked-closed-watch-issue': 'blocked-closed-watch-issue'
+    };
+    if (!Object.hasOwn(notifications, result.notification)) throw new Error('Invalid notification state for report.');
     return [
-        '## Upstream migration release check', '',
-        `Newest stable upstream release: ${result.latest?.tag_name || 'none'}.`,
-        `Highest pinned upstream baseline: ${result.highestBaseline}.`,
-        `Watch issue: #${issueNumber} (${result.watchIssueState}).`,
-        `Review needed: ${result.needsReview ? 'yes' : 'no'}. Notification: ${result.notification}.`, '',
+        '## Upstream release check', '',
+        `Newest stable upstream release: ${result.latest ? `v${versionParts(result.latest.tag_name).join('.')}` : 'none'}.`,
+        `Highest pinned upstream baseline: ${versionParts(result.highestBaseline).join('.')}.`,
+        `Watch issue: #${issueNumber} (${state}).`,
+        `Review needed: ${result.needsReview ? 'yes' : 'no'}. Notification: ${notifications[result.notification]}.`, '',
         'This check does not change migration baselines or establish compatibility.', ''
     ].join('\n');
 }
@@ -153,16 +160,12 @@ async function runCli(args, { check = checkUpstream, env = process.env, log = co
     if (args.length > 1 || (args.length === 1 && !['--notify', '--dry-run'].includes(args[0]))) {
         throw new Error('Usage: node scripts/upstream-release-check.js [--dry-run|--notify]');
     }
-    const report = text => {
-        log(text);
-        if (env.GITHUB_STEP_SUMMARY) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, text);
-    };
-    try {
-        const result = await check({ notify: args[0] === '--notify', env });
-        report(summary(result));
-    } catch (error) {
-        if (error.report) report(error.report);
-        throw error;
+    const result = await check({ notify: args[0] === '--notify', env });
+    const report = summary(result);
+    log(report);
+    if (env.GITHUB_STEP_SUMMARY) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, report);
+    if (result.watchIssueState === 'closed') {
+        throw new Error(`Upstream release watch issue #${issueNumber} is closed; reopen it or replace the configured watch issue.`);
     }
 }
 
