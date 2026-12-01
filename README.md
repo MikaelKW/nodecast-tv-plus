@@ -443,6 +443,8 @@ Stream-processing controls:
 
 Hardware acceleration requires compatible host drivers and access to the GPU from the container.
 
+The amd64 image includes the Intel Media SDK and oneVPL GPU runtime libraries alongside its libvpl-enabled FFmpeg build. These libraries do not install host GPU drivers or grant device access. QSV operation still depends on compatible hardware, host drivers, device mapping and permissions.
+
 For Intel Quick Sync or VAAPI devices, add this to the service in `compose.yml`:
 
 ```yaml

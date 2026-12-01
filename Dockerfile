@@ -89,7 +89,7 @@ RUN echo "Refreshing runtime packages for ${RUNTIME_REFRESH}" \
     gnupg \
     && curl -fsSL https://deb.nodesource.com/setup_24.x | bash - \
     && if [ "$TARGETARCH" = "amd64" ]; then \
-        DRIVERS="mesa-va-drivers intel-media-va-driver vainfo"; \
+        DRIVERS="mesa-va-drivers intel-media-va-driver vainfo libmfx1 libmfx-gen1.2"; \
     else \
         DRIVERS=""; \
     fi \
