@@ -35,6 +35,13 @@ const capabilities = {
 if (process.arch === 'x64') {
     capabilities.encoders.push('h264_qsv');
     capabilities.filters.push('scale_qsv');
+    // QSV GPU implementations are loaded by the dispatcher at runtime, so
+    // checking FFmpeg's linked libraries alone does not cover these plugins.
+    run('python3', ['-c', [
+        'import ctypes',
+        'for library in ("libvpl.so.2", "libmfxhw64.so.1", "libmfx-gen.so.1.2"):',
+        '    ctypes.CDLL(library)'
+    ].join('\n')]);
 }
 for (const [category, names] of Object.entries(capabilities)) {
     const listing = run('ffmpeg', ['-hide_banner', `-${category}`]);
