@@ -41,6 +41,9 @@ jobs:
       - name: Run application checks
         run: npm test
 
+      - name: Test upstream-release monitoring
+        run: node --test scripts/upstream-release-check-test.js
+
       - name: Install browsers for integration tests
         run: npx playwright install --with-deps chromium webkit
 
