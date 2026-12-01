@@ -73,6 +73,8 @@ function buildRemuxArgs({ url, userAgent, audioCodecs = [], output = '-' }) {
         '-max_muxing_queue_size', '1024',
         '-f', 'mp4',
         '-movflags', 'frag_keyframe+empty_moov+default_base_moof',
+        // Emit shorter fragments without waiting for the next video keyframe.
+        '-frag_duration', '500000',
         output
     ];
 }

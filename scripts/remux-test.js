@@ -337,6 +337,10 @@ async function main() {
     assert.equal(mixedArgs[mixedArgs.indexOf('-bsf:a:0') + 1], 'aac_adtstoasc');
     assert.equal(mixedArgs.includes('-bsf:a:1'), false);
     assert.equal(mixedArgs[mixedArgs.indexOf('-bsf:a:2') + 1], 'aac_adtstoasc');
+    assert.equal(mixedArgs[mixedArgs.indexOf('-frag_duration') + 1], '500000');
+    assert.equal(mixedArgs.filter(value => value === '-frag_duration').length, 1);
+    assert(mixedArgs.indexOf('-frag_duration') > mixedArgs.indexOf('-movflags'));
+    assert.equal(mixedArgs.at(-1), '-');
     testClientRemuxUrl();
     testNativeHlsFallback();
 
