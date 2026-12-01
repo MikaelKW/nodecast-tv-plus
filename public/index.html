@@ -12,7 +12,7 @@
   <meta name="description" content="Stream live TV, movies, and series with EPG support">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <script src="js/theme.js?v=1"></script>
-  <link rel="stylesheet" href="css/main.css?v=35">
+  <link rel="stylesheet" href="css/main.css?v=36">
   <link rel="stylesheet" href="css/startup.css?v=1">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -1211,6 +1211,16 @@
                 <span id="auth-log-page" aria-live="polite"></span>
                 <button type="button" class="btn btn-secondary" id="auth-log-next" disabled>Next</button>
               </div>
+              <div class="auth-log-export">
+                <p class="hint">Export downloads the entries that match the applied filters as a JSON file, newest first,
+                  up to 10,000 entries. The file contains personal data, including account names, attempted usernames and IP
+                  addresses. It is separate from the sanitized Diagnostics support snapshot. Exporting does not change the
+                  log and nothing is uploaded.</p>
+                <div class="auth-log-filter-actions">
+                  <button type="button" class="btn btn-secondary" id="auth-log-export">Export JSON</button>
+                  <span id="auth-log-export-status" class="hint" role="status" aria-live="polite"></span>
+                </div>
+              </div>
             </div>
 
             <div class="settings-section">
@@ -1731,7 +1741,7 @@
   <script src="js/passwordVisibility.js?v=1"></script>
   <script src="js/onboarding.js?v=1"></script>
   <script src="js/icons.js"></script>
-  <script src="js/api.js?v=11"></script>
+  <script src="js/api.js?v=12"></script>
   <script src="js/components/SubtitlePreferences.js?v=3"></script>
   <script src="js/components/VodDuration.js?v=1"></script>
   <script src="js/components/PlaybackQuality.js?v=1"></script>
@@ -1748,7 +1758,7 @@
   <script src="js/pages/MoviesPage.js?v=6"></script>
   <script src="js/pages/SeriesPage.js?v=3"></script>
   <script src="js/components/DiagnosticsPanel.js?v=4"></script>
-  <script src="js/components/AuthLogPanel.js?v=5"></script>
+  <script src="js/components/AuthLogPanel.js?v=6"></script>
   <script src="js/pages/Settings.js?v=15"></script>
   <script src="js/passkeys.js?v=2"></script>
   <script src="js/verificationFields.js?v=2"></script>
