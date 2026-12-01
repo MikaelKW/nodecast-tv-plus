@@ -3,7 +3,7 @@ const baselines = require('./helpers/upstreamMigrationBaselines');
 
 const upstream = 'technomancer702/nodecast-tv';
 const repository = 'MikaelKW/nodecast-tv-plus';
-const issueNumber = 636;
+const issueNumber = 647;
 const releasePath = `/repos/${upstream}/releases`;
 const issuePath = `/repos/${repository}/issues/${issueNumber}`;
 
@@ -89,13 +89,17 @@ function notificationBody(result, matrix = baselines) {
     const release = result.latest;
     return [
         `<!-- upstream-release-review:${release.id} -->`,
-        '### Upstream release available for migration review',
+        '### Upstream release available for review',
         '',
         `[${release.tag_name}](https://github.com/${upstream}/releases/tag/${encodeURIComponent(release.tag_name)}) is newer than the highest pinned upstream migration baseline (${result.highestBaseline}).`,
         '',
         `Current upstream baselines: ${matrix.map(b => `\`${b.version}\``).join(', ')}.`,
         '',
-        'Release availability is not evidence of migration compatibility. Migration baselines and compatibility documentation are unchanged. This release remains subject to the review and migration checks tracked here.'
+        'Review paths:',
+        '- Migration compatibility and version-specific coverage: #636, or its successor migration task.',
+        '- Upstream commit assessment and Plus integration register: #640.',
+        '',
+        'Release availability is not evidence of migration compatibility. Migration baselines and compatibility documentation are unchanged.'
     ].join('\n');
 }
 
@@ -110,6 +114,14 @@ async function checkUpstream({ request, matrix = baselines, notify = false, env 
     if (notify) requireNotificationContext(env);
     request ||= (route, options = {}) => githubJson(route, { ...options, token: env.GITHUB_TOKEN });
     const result = inspectReleases(await readPages(request, releasePath), matrix);
+    const issue = await request(issuePath);
+    if (!['open', 'closed'].includes(issue.state)) throw new Error('GitHub returned an invalid watch-issue state.');
+    result.watchIssueState = issue.state;
+    if (issue.state === 'closed') {
+        const error = new Error(`Upstream release watch issue #${issueNumber} is closed; reopen it or replace the configured watch issue.`);
+        error.report = summary({ ...result, notification: 'blocked-closed-watch-issue' });
+        throw error;
+    }
     let notification = 'not-needed';
     if (result.needsReview) {
         const marker = `<!-- upstream-release-review:${result.latest.id} -->`;
@@ -118,14 +130,9 @@ async function checkUpstream({ request, matrix = baselines, notify = false, env 
             typeof c.body === 'string' && c.body.split(/\r?\n/)[0] === marker);
         notification = alreadyRecorded ? 'already-recorded' : 'would-notify';
         if (notify && !alreadyRecorded) {
-            const issue = await request(issuePath);
-            if (issue.state !== 'open') {
-                notification = 'tracking-issue-closed';
-            } else {
-                const comment = await request(`${issuePath}/comments`, { method: 'POST', body: { body: notificationBody(result, matrix) } });
-                if (!Number.isSafeInteger(comment.id) || comment.id <= 0) throw new Error('GitHub did not confirm the notification; inspect the issue before retrying.');
-                notification = 'created';
-            }
+            const comment = await request(`${issuePath}/comments`, { method: 'POST', body: { body: notificationBody(result, matrix) } });
+            if (!Number.isSafeInteger(comment.id) || comment.id <= 0) throw new Error('GitHub did not confirm the notification; inspect the issue before retrying.');
+            notification = 'created';
         }
     }
     return { ...result, notification };
@@ -136,22 +143,31 @@ function summary(result) {
         '## Upstream migration release check', '',
         `Newest stable upstream release: ${result.latest?.tag_name || 'none'}.`,
         `Highest pinned upstream baseline: ${result.highestBaseline}.`,
+        `Watch issue: #${issueNumber} (${result.watchIssueState}).`,
         `Review needed: ${result.needsReview ? 'yes' : 'no'}. Notification: ${result.notification}.`, '',
         'This check does not change migration baselines or establish compatibility.', ''
     ].join('\n');
 }
 
-if (require.main === module) {
-    (async () => {
-        const args = process.argv.slice(2);
-        if (args.length > 1 || (args.length === 1 && !['--notify', '--dry-run'].includes(args[0]))) {
-            throw new Error('Usage: node scripts/upstream-release-check.js [--dry-run|--notify]');
-        }
-        const result = await checkUpstream({ notify: args[0] === '--notify' });
-        const report = summary(result);
-        console.log(report);
-        if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, report);
-    })().catch(error => { console.error(error.message); process.exitCode = 1; });
+async function runCli(args, { check = checkUpstream, env = process.env, log = console.log } = {}) {
+    if (args.length > 1 || (args.length === 1 && !['--notify', '--dry-run'].includes(args[0]))) {
+        throw new Error('Usage: node scripts/upstream-release-check.js [--dry-run|--notify]');
+    }
+    const report = text => {
+        log(text);
+        if (env.GITHUB_STEP_SUMMARY) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, text);
+    };
+    try {
+        const result = await check({ notify: args[0] === '--notify', env });
+        report(summary(result));
+    } catch (error) {
+        if (error.report) report(error.report);
+        throw error;
+    }
 }
 
-module.exports = { versionParts, compareVersions, inspectReleases, githubJson, readPages, notificationBody, checkUpstream, summary };
+if (require.main === module) {
+    runCli(process.argv.slice(2)).catch(error => { console.error(error.message); process.exitCode = 1; });
+}
+
+module.exports = { versionParts, compareVersions, inspectReleases, githubJson, readPages, notificationBody, checkUpstream, summary, runCli };

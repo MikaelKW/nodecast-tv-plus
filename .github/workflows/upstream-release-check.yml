@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       notify:
-        description: Leave a new-release review comment on the tracking issue
+        description: Leave a new-release review comment on the ongoing watch issue
         type: boolean
         default: false
 
