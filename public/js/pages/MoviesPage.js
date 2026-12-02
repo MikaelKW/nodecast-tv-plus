@@ -238,7 +238,7 @@ class MoviesPage {
             return;
         }
         if (this.loadError) {
-            this.container.innerHTML = `<div class="empty-state"><p>${this.loadError}</p></div>`;
+            this.container.innerHTML = `<div class="empty-state"><p>${escapeHtml(this.loadError)}</p></div>`;
             return;
         }
 
@@ -304,13 +304,13 @@ class MoviesPage {
 
             const poster = NodeCastUrl.image(movie.stream_icon || movie.cover);
             const year = movie.year || movie.releaseDate?.substring(0, 4) || '';
-            const rating = movie.rating ? `${Icons.star} ${movie.rating}` : '';
+            const rating = movie.rating ? `${Icons.star} ${escapeHtml(movie.rating)}` : '';
 
             const isFav = this.favoriteIds.has(`${movie.sourceId}:${movie.stream_id}`);
 
             card.innerHTML = `
                 <div class="movie-poster">
-                    <img src="${poster}" alt="${movie.name}" 
+                    <img src="${escapeHtml(poster)}" alt="${escapeHtml(movie.name)}" 
                          onerror="this.onerror=null;this.src='img/placeholder.png'" loading="lazy">
                     <div class="movie-play-overlay">
                         <span class="play-icon">${Icons.play}</span>
@@ -320,9 +320,9 @@ class MoviesPage {
                     </button>
                 </div>
                 <div class="movie-info">
-                    <div class="movie-title">${movie.name}</div>
+                    <div class="movie-title">${escapeHtml(movie.name)}</div>
                     <div class="movie-meta">
-                        ${year ? `<span>${year}</span>` : ''}
+                        ${year ? `<span>${escapeHtml(year)}</span>` : ''}
                         ${rating ? `<span>${rating}</span>` : ''}
                     </div>
                 </div>

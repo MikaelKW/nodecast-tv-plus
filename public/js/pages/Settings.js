@@ -622,14 +622,14 @@ class SettingsPage {
             if (hwInfo.nvidia?.available) {
                 detected.push(`<div class="hw-info-item hw-available">
                     <span class="hw-badge">✓ NVIDIA</span>
-                    <span class="hw-name">${hwInfo.nvidia.name}</span>
+                    <span class="hw-name">${escapeHtml(hwInfo.nvidia.name)}</span>
                 </div>`);
             }
 
             if (hwInfo.amf?.available) {
                 detected.push(`<div class="hw-info-item hw-available">
                     <span class="hw-badge">✓ AMD</span>
-                    <span class="hw-name">${hwInfo.amf.name || 'Available'}</span>
+                    <span class="hw-name">${escapeHtml(hwInfo.amf.name || 'Available')}</span>
                 </div>`);
             }
 
@@ -643,14 +643,14 @@ class SettingsPage {
             if (hwInfo.vaapi?.available) {
                 detected.push(`<div class="hw-info-item hw-available">
                     <span class="hw-badge">✓ VAAPI</span>
-                    <span class="hw-name">${hwInfo.vaapi.device || 'Available'}</span>
+                    <span class="hw-name">${escapeHtml(hwInfo.vaapi.device || 'Available')}</span>
                 </div>`);
             }
 
             let html;
             if (detected.length > 0) {
                 html = `<div class="hw-info-grid">${detected.join('')}</div>`;
-                html += `<p class="hint" style="margin-top: var(--space-sm);">Recommended encoder: <strong>${hwInfo.recommended}</strong></p>`;
+                html += `<p class="hint" style="margin-top: var(--space-sm);">Recommended encoder: <strong>${escapeHtml(hwInfo.recommended)}</strong></p>`;
             } else {
                 html = `<p class="hint">No GPU acceleration detected. Using software encoding.</p>`;
             }
@@ -853,33 +853,45 @@ class SettingsPage {
                     user.passkeyCount > 0 ? `${user.passkeyCount} ${user.passkeyCount === 1 ? 'passkey' : 'passkeys'}` : ''
                 ].filter(Boolean).join(', ');
                 const twoFactorBadge = user.twoFactorEnabled
-                    ? `<span class="user-badge user-badge-2fa" title="${factorNames}">Enabled</span>${factorNames ? `<div class="hint">${factorNames}</div>` : ''}`
+                    ? `<span class="user-badge user-badge-2fa" title="${escapeHtml(factorNames)}">Enabled</span>${factorNames ? `<div class="hint">${escapeHtml(factorNames)}</div>` : ''}`
                     : '<span class="hint">Not enabled</span>';
                 const resetTwoFactorButton = user.twoFactorEnabled &&
                     user.id !== this.app.currentUser?.id &&
                     !this.app.currentUser?.oidcId
-                    ? `<button class="btn btn-sm btn-secondary" onclick="window.app.pages.settings.openResetTwoFactorModal(${user.id})">Reset 2FA</button>`
+                    ? `<button class="btn btn-sm btn-secondary" data-user-action="reset-two-factor" data-user-id="${escapeHtml(user.id)}">Reset 2FA</button>`
                     : '';
 
                 return `
                 <tr>
                     <td>
                         <div style="display:flex;align-items:center;gap:8px;">
-                            <strong>${user.username}</strong>
+                            <strong>${escapeHtml(user.username)}</strong>
                             ${typeBadge}
                         </div>
                     </td>
-                    <td>${user.email || '<span class="hint">-</span>'}</td>
+                    <td>${user.email ? escapeHtml(user.email) : '<span class="hint">-</span>'}</td>
                     <td>${roleBadge}</td>
                     <td>${twoFactorBadge}</td>
-                    <td>${user.createdAt ? new Date(user.createdAt).toLocaleDateString() : 'N/A'}</td>
+                    <td>${escapeHtml(user.createdAt ? new Date(user.createdAt).toLocaleDateString() : 'N/A')}</td>
                     <td>
-                        <button class="btn btn-sm btn-secondary" onclick="window.app.pages.settings.openEditUserModal(${user.id})">Edit</button>
+                        <button class="btn btn-sm btn-secondary" data-user-action="edit" data-user-id="${escapeHtml(user.id)}">Edit</button>
                         ${resetTwoFactorButton}
-                        <button class="btn btn-sm btn-error" onclick="window.app.pages.settings.deleteUser(${user.id}, '${user.username}')">Delete</button>
+                        <button class="btn btn-sm btn-error" data-user-action="delete" data-user-id="${escapeHtml(user.id)}">Delete</button>
                     </td>
                 </tr>
             `}).join('');
+
+            // Actions look the account up by ID, so names and email addresses
+            // are never placed inside event handler code.
+            userList.querySelectorAll('[data-user-action]').forEach(button => {
+                button.addEventListener('click', () => {
+                    const user = this.users.find(candidate => String(candidate.id) === button.dataset.userId);
+                    if (!user) return;
+                    if (button.dataset.userAction === 'edit') this.openEditUserModal(user.id);
+                    else if (button.dataset.userAction === 'reset-two-factor') this.openResetTwoFactorModal(user.id);
+                    else if (button.dataset.userAction === 'delete') this.deleteUser(user.id, user.username);
+                });
+            });
         } catch (err) {
             console.error('Error loading users:', err);
             userList.innerHTML = '<tr><td colspan="6" class="hint">Error loading users</td></tr>';
