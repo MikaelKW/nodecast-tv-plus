@@ -74,6 +74,36 @@ async function clearChallenge(req) {
     await regenerateSession(req);
 }
 
+// Challenges with a verification in progress, or already used to sign in.
+// Concurrent requests carry independent copies of the session, so the claim
+// is kept in process memory, keyed by the random challenge identifier.
+const challengeClaims = new Map();
+
+function pruneChallengeClaims(now) {
+    for (const [challengeId, claim] of challengeClaims) {
+        if (claim.expiresAt <= now) challengeClaims.delete(challengeId);
+    }
+}
+
+/**
+ * Claim a challenge for one verification at a time. Returns false while
+ * another verification of the same challenge is in progress, or once the
+ * challenge has completed a sign-in.
+ */
+function claimChallenge(challenge, now = Date.now()) {
+    pruneChallengeClaims(now);
+    if (!challenge?.challengeId || challengeClaims.has(challenge.challengeId)) return false;
+    challengeClaims.set(challenge.challengeId, {
+        expiresAt: Math.max(Number(challenge.expiresAt) || 0, now + CHALLENGE_TTL_MS)
+    });
+    return true;
+}
+
+/** Release a claim after a failed attempt; a successful one stays consumed. */
+function settleChallengeClaim(challenge, { consumed }) {
+    if (!consumed && challenge?.challengeId) challengeClaims.delete(challenge.challengeId);
+}
+
 async function verifyPasskeyCredential(user, credential, challengeId, purpose) {
     const response = passkeyService.parseCredentialResponse(credential, 'authentication');
     const pending = passkeyService.consumeChallenge(challengeId, purpose);
@@ -114,8 +144,10 @@ module.exports = {
     availableMethods,
     beginChallenge,
     challengeMatchesUser,
+    claimChallenge,
     clearChallenge,
     getChallenge,
+    settleChallengeClaim,
     hasEnabledTotp,
     hasSecondFactor,
     recoveryCodesRemaining,
