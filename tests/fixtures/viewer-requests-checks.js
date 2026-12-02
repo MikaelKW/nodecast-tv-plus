@@ -34,7 +34,7 @@ for (const base of ['', '/nodecast']) {
         async function signIn(role, id) {
             await page.goto(`https://viewer.test${base}/role-harness`);
             await expect(page.locator('script')).toHaveCount(0);
-            for (const file of ['basePath.js', 'icons.js', 'api.js', 'components/VideoPlayer.js', 'components/SourceManager.js']) {
+            for (const file of ['basePath.js', 'htmlEscape.js', 'icons.js', 'api.js', 'components/VideoPlayer.js', 'components/SourceManager.js']) {
                 if (file === 'basePath.js') await page.addScriptTag({ url: `https://viewer.test${base}/js/${file}` });
                 else await page.addScriptTag({ content: fs.readFileSync(path.join(publicRoot, 'js', file), 'utf8') });
             }

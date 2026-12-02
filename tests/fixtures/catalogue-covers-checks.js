@@ -28,7 +28,7 @@ for (const base of ['', '/nodecast']) {
                 </body>` });
         });
         await page.goto(`https://catalogue.test${base}/covers-harness`);
-        for (const file of ['basePath.js', 'icons.js', 'pages/MoviesPage.js', 'pages/SeriesPage.js', 'pages/HomePage.js']) {
+        for (const file of ['basePath.js', 'htmlEscape.js', 'icons.js', 'pages/MoviesPage.js', 'pages/SeriesPage.js', 'pages/HomePage.js']) {
             await page.addScriptTag({ url: `https://catalogue.test${base}/js/${file}` });
         }
 

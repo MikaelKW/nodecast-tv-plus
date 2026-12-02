@@ -11,7 +11,7 @@ async function open(page, base, layout) {
         <input id="channel-search"><select id="source-select"></select>
         <button id="toggle-groups"></button><div id="channel-list"></div><div id="context-menu"></div>` }));
     await page.goto(`https://selection.test${base}/selection-harness`);
-    for (const file of ['components/ChannelList.js', 'pages/HomePage.js', 'pages/LivePage.js']) {
+    for (const file of ['htmlEscape.js', 'components/ChannelList.js', 'pages/HomePage.js', 'pages/LivePage.js']) {
         await page.addScriptTag({ content: fs.readFileSync(path.join(publicRoot, 'js', file), 'utf8') });
     }
     await page.evaluate(layout => {
