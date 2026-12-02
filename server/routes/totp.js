@@ -6,7 +6,12 @@ const totpService = require('../services/totpService');
 const recoveryCodes = require('../services/recoveryCodes');
 const passkeyService = require('../services/passkeyService');
 const twoFactorAuth = require('../services/twoFactorAuth');
-const { secondFactorAccountLimiter, twoFactorLimiter } = require('../services/authRateLimiter');
+const {
+    passwordIdentityLimiter,
+    passwordIpLimiter,
+    secondFactorAccountLimiter,
+    twoFactorLimiter
+} = require('../services/authRateLimiter');
 const authAudit = require('../services/authAudit');
 const {
     REAUTH_PASSKEY_PURPOSE,
@@ -172,6 +177,11 @@ router.post('/verify', limitSecurityRequests, async (req, res) => {
         consumed = true;
         twoFactorLimiter.reset(key);
         secondFactorAccountLimiter.reset(accountKey);
+        // A completed password sign-in clears earlier password failures, as
+        // it does for accounts without a second factor.
+        const passwordKeys = challenge.passwordLimitKeys;
+        if (typeof passwordKeys?.identityKey === 'string') passwordIdentityLimiter.reset(passwordKeys.identityKey);
+        if (typeof passwordKeys?.ipKey === 'string') passwordIpLimiter.reset(passwordKeys.ipKey);
         await twoFactorAuth.clearChallenge(req);
         const token = auth.generateToken(user);
         auth.setAuthCookie(req, res, token);

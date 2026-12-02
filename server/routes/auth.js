@@ -333,8 +333,8 @@ router.post('/login', (req, res, next) => {
 
             // Any enrolled second factor, TOTP or passkey, makes password
             // sign-in a two-step process. A correct password alone does not
-            // complete sign-in, so it does not clear earlier password failures
-            // either; they expire with their window.
+            // complete sign-in, so earlier password failures are cleared only
+            // once the second step succeeds.
             if (twoFactorAuth.hasSecondFactor(user)) {
                 if (twoFactorAuth.availableMethods(user).length === 0) {
                     audit({ outcome: 'failure', reason: 'mfa_unavailable', user });
@@ -342,7 +342,11 @@ router.post('/login', (req, res, next) => {
                 }
                 auth.clearAuthCookie(req, res);
                 const flowId = authAudit.createFlowId();
-                await twoFactorAuth.beginChallenge(req, user, { firstFactor: 'password', flowId });
+                await twoFactorAuth.beginChallenge(req, user, {
+                    firstFactor: 'password',
+                    flowId,
+                    passwordLimitKeys: { identityKey, ipKey }
+                });
                 audit({ outcome: 'mfa_required', user, flowId });
                 return res.json({ requiresTwoFactor: true, methods: twoFactorAuth.availableMethods(user) });
             }

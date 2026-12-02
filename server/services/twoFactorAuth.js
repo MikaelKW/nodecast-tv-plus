@@ -38,9 +38,11 @@ function saveSession(req) {
 
 /**
  * Start the second sign-in step. `firstFactor` ('password' or 'sso') and
- * `flowId` link both steps in the authentication audit log.
+ * `flowId` link both steps in the authentication audit log. For a password
+ * first step, `passwordLimitKeys` names the password failure allowances that
+ * a completed sign-in clears.
  */
-async function beginChallenge(req, user, { firstFactor = 'password', flowId = null } = {}) {
+async function beginChallenge(req, user, { firstFactor = 'password', flowId = null, passwordLimitKeys = null } = {}) {
     await regenerateSession(req);
     req.session.twoFactorChallenge = {
         challengeId: crypto.randomBytes(24).toString('base64url'),
@@ -48,7 +50,8 @@ async function beginChallenge(req, user, { firstFactor = 'password', flowId = nu
         authEpoch: authEpoch(user),
         expiresAt: Date.now() + CHALLENGE_TTL_MS,
         firstFactor: firstFactor === 'sso' ? 'sso' : 'password',
-        flowId: typeof flowId === 'string' ? flowId : null
+        flowId: typeof flowId === 'string' ? flowId : null,
+        passwordLimitKeys: firstFactor === 'sso' ? null : passwordLimitKeys
     };
     await saveSession(req);
 }
