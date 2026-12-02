@@ -9,6 +9,7 @@ const twoFactorAuth = require('../services/twoFactorAuth');
 const authAudit = require('../services/authAudit');
 const { normalizePreferences } = require('../../public/js/components/SubtitlePreferences');
 const {
+    beginAttempts,
     passwordAttemptKeys,
     passwordIdentityLimiter,
     passwordIpLimiter,
@@ -301,16 +302,21 @@ router.post('/login', (req, res, next) => {
     // It expires with its window and is not reset by a successful sign-in, so
     // the owner signing in does not clear failures counted from other clients.
     const { identityKey, ipKey, proxyIdentityKey } = passwordAttemptKeys(req);
-    if (rejectRateLimited(res, [
-        passwordIdentityLimiter.check(identityKey),
-        passwordIpLimiter.check(ipKey),
-        ...(proxyIdentityKey ? [passwordProxyIdentityLimiter.check(proxyIdentityKey)] : [])
-    ])) {
+    // Reserve the attempt before the asynchronous password check, so
+    // simultaneous requests cannot all pass the limit before any failure is
+    // recorded.
+    const attempt = beginAttempts([
+        [passwordIdentityLimiter, identityKey],
+        [passwordIpLimiter, ipKey],
+        ...(proxyIdentityKey ? [[passwordProxyIdentityLimiter, proxyIdentityKey]] : [])
+    ]);
+    if (rejectRateLimited(res, [attempt])) {
         audit({ outcome: 'failure', reason: 'rate_limited' });
         return;
     }
 
     auth.passport.authenticate('local', { session: false }, async (err, user, info) => {
+        attempt.finish({ failed: !err && !user });
         try {
             if (err) {
                 console.error('Login error:', err);
@@ -319,20 +325,16 @@ router.post('/login', (req, res, next) => {
             }
 
             if (!user) {
-                passwordIdentityLimiter.recordFailure(identityKey);
-                passwordIpLimiter.recordFailure(ipKey);
-                if (proxyIdentityKey) passwordProxyIdentityLimiter.recordFailure(proxyIdentityKey);
                 const reason = info?.reason
                     || (info?.message === 'Missing credentials' ? 'missing_credentials' : null);
                 audit({ outcome: 'failure', reason, user: info?.user || null });
                 return res.status(401).json({ error: info?.message || 'Invalid credentials' });
             }
 
-            passwordIdentityLimiter.reset(identityKey);
-            passwordIpLimiter.reset(ipKey);
-
             // Any enrolled second factor, TOTP or passkey, makes password
-            // sign-in a two-step process.
+            // sign-in a two-step process. A correct password alone does not
+            // complete sign-in, so it does not clear earlier password failures
+            // either; they expire with their window.
             if (twoFactorAuth.hasSecondFactor(user)) {
                 if (twoFactorAuth.availableMethods(user).length === 0) {
                     audit({ outcome: 'failure', reason: 'mfa_unavailable', user });
@@ -345,6 +347,9 @@ router.post('/login', (req, res, next) => {
                 return res.json({ requiresTwoFactor: true, methods: twoFactorAuth.availableMethods(user) });
             }
 
+            passwordIdentityLimiter.reset(identityKey);
+            passwordIpLimiter.reset(ipKey);
+
             // Generate JWT token
             const token = auth.generateToken(user);
             auth.setAuthCookie(req, res, token);
@@ -355,7 +360,10 @@ router.post('/login', (req, res, next) => {
             audit({ outcome: 'failure', reason: 'server_error', user });
             if (!res.headersSent) res.status(500).json({ error: 'Authentication could not be completed.' });
         }
-    })(req, res, next);
+    })(req, res, error => {
+        attempt.finish({ failed: false });
+        next(error);
+    });
 });
 
 /**

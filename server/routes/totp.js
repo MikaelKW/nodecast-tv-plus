@@ -6,7 +6,7 @@ const totpService = require('../services/totpService');
 const recoveryCodes = require('../services/recoveryCodes');
 const passkeyService = require('../services/passkeyService');
 const twoFactorAuth = require('../services/twoFactorAuth');
-const { twoFactorLimiter } = require('../services/authRateLimiter');
+const { secondFactorAccountLimiter, twoFactorLimiter } = require('../services/authRateLimiter');
 const authAudit = require('../services/authAudit');
 const {
     REAUTH_PASSKEY_PURPOSE,
@@ -14,6 +14,7 @@ const {
     enforceLimiter,
     noStore,
     respondError,
+    startAttempt,
     verifyExistingFactor,
     verifyPasswordReauthentication
 } = require('./securityChecks');
@@ -54,6 +55,7 @@ router.post('/passkey-options', limitSecurityRequests, async (req, res) => {
             return res.status(401).json({ error: 'The two-factor challenge is no longer valid.' });
         }
         if (!enforceLimiter(res, twoFactorLimiter, `login:${challenge.userId}:${challenge.challengeId}`)) return;
+        if (!enforceLimiter(res, secondFactorAccountLimiter, `account:${challenge.userId}`)) return;
         if (!twoFactorAuth.availableMethods(user).includes('passkey')) {
             return res.status(400).json({ error: 'Passkeys cannot be used for this sign-in.' });
         }
@@ -75,6 +77,9 @@ router.post('/passkey-options', limitSecurityRequests, async (req, res) => {
 router.post('/verify', limitSecurityRequests, async (req, res) => {
     let challenge = null;
     let user = null;
+    let attempt = null;
+    let claimed = null;
+    let consumed = false;
     const credentialType = req.body?.credentialType || 'totp';
     const secondFactor = credentialType === 'recovery' ? 'recovery_code'
         : credentialType === 'passkey' ? 'passkey' : 'totp';
@@ -113,8 +118,20 @@ router.post('/verify', limitSecurityRequests, async (req, res) => {
             return res.status(401).json({ error: 'The two-factor challenge has expired. Sign in again.' });
         }
 
+        // One verification per challenge at a time: simultaneous requests for
+        // the same sign-in could otherwise each spend a credential or each
+        // pass the limit check before any failure is recorded.
+        if (!twoFactorAuth.claimChallenge(challenge)) {
+            const busyUser = await db.users.getById(challenge.userId).catch(() => null);
+            audit({ outcome: 'failure', reason: 'mfa_challenge_in_use', user: busyUser || { id: challenge.userId } });
+            return res.status(409).json({ error: 'This sign-in is already being verified. Wait for it to finish.' });
+        }
+        claimed = challenge;
+
         const key = `login:${challenge.userId}:${challenge.challengeId}`;
-        if (!enforceLimiter(res, twoFactorLimiter, key)) {
+        const accountKey = `account:${challenge.userId}`;
+        attempt = startAttempt(res, [[twoFactorLimiter, key], [secondFactorAccountLimiter, accountKey]]);
+        if (!attempt) {
             const blockedUser = await db.users.getById(challenge.userId).catch(() => null);
             audit({ outcome: 'failure', reason: 'mfa_rate_limited', user: blockedUser || { id: challenge.userId } });
             return;
@@ -139,18 +156,22 @@ router.post('/verify', limitSecurityRequests, async (req, res) => {
                 purpose: SIGN_IN_PASSKEY_PURPOSE
             });
         }
+        attempt.finish({ failed: !valid });
         if (!valid) {
             const reason = secondFactor === 'recovery_code' ? 'invalid_recovery_code'
                 : secondFactor === 'passkey' ? 'invalid_passkey' : 'invalid_mfa_code';
             audit({ outcome: 'failure', reason, user });
-            const state = twoFactorLimiter.recordFailure(key);
-            if (!state.allowed) await twoFactorAuth.clearChallenge(req);
+            if (!twoFactorLimiter.check(key).allowed || !secondFactorAccountLimiter.check(accountKey).allowed) {
+                await twoFactorAuth.clearChallenge(req);
+            }
             return res.status(401).json({
                 error: type === 'passkey' ? 'The passkey could not be verified.' : 'Invalid authentication code.'
             });
         }
 
+        consumed = true;
         twoFactorLimiter.reset(key);
+        secondFactorAccountLimiter.reset(accountKey);
         await twoFactorAuth.clearChallenge(req);
         const token = auth.generateToken(user);
         auth.setAuthCookie(req, res, token);
@@ -159,6 +180,9 @@ router.post('/verify', limitSecurityRequests, async (req, res) => {
     } catch (error) {
         audit({ outcome: 'failure', reason: 'server_error', user });
         respondError(res, error, 'Two-factor verification failed.');
+    } finally {
+        attempt?.finish({ failed: false });
+        if (claimed) twoFactorAuth.settleChallengeClaim(claimed, { consumed });
     }
 });
 
