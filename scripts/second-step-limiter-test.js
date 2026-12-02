@@ -242,6 +242,20 @@ const verify = (call, type, credential, headers) =>
         const afterPartial = await caller('POST', '/api/auth/login', { username: partial.username, password: partial.password });
         assert.equal(afterPartial.status, 429, 'The password step alone did not reset the earlier failures');
 
+        // A completed two-step sign-in clears earlier password failures, as a
+        // completed password-only sign-in does.
+        const completed = await createMfaAccount(server, admin, 'completed-sign-in');
+        const completer = client(server.base);
+        const wrongCompleted = () => completer('POST', '/api/auth/login', { username: completed.username, password: crypto.randomBytes(12).toString('hex') });
+        for (let i = 0; i < PASSWORD_LIMIT - 1; i++) assert.equal((await wrongCompleted()).status, 401);
+        assert.equal((await completer('POST', '/api/auth/login', { username: completed.username, password: completed.password })).data?.requiresTwoFactor, true);
+        assert.equal((await verify(completer, 'recovery', completed.recoveryCodes[0])).status, 200, 'The second step completes the sign-in');
+        for (let i = 0; i < PASSWORD_LIMIT - 1; i++) {
+            assert.equal((await wrongCompleted()).status, 401, 'Failures before the completed sign-in no longer count');
+        }
+        const afterCompleted = await completer('POST', '/api/auth/login', { username: completed.username, password: completed.password });
+        assert.equal(afterCompleted.data?.requiresTwoFactor, true, 'The account is not held after a completed sign-in');
+
         console.log('Second-step and simultaneous sign-in attempt limits passed.');
     } finally {
         await stopServer(server);
