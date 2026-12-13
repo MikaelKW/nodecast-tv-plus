@@ -1,0 +1,49 @@
+name: Upstream release check
+
+on:
+  schedule:
+    - cron: '23 7 * * 1'
+  workflow_dispatch:
+    inputs:
+      notify:
+        description: Leave a new-release review comment on the ongoing watch issue
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstream-release-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.repository == 'MikaelKW/nodecast-tv-plus' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Test release-check behavior
+        run: node --test scripts/upstream-release-check-test.js
+      - name: Check upstream releases
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          NOTIFY: ${{ github.event_name == 'schedule' || inputs.notify == true }}
+        shell: bash
+        run: |
+          if [ "$NOTIFY" = 'true' ]; then
+            node scripts/upstream-release-check.js --notify
+          else
+            node scripts/upstream-release-check.js --dry-run
+          fi

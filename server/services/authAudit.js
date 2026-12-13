@@ -19,10 +19,13 @@ const OUTCOMES = Object.freeze(['success', 'failure', 'mfa_required', 'summary']
 const METHODS = Object.freeze([
     'password',
     'sso',
+    'passkey',
     'password+totp',
     'password+recovery_code',
+    'password+passkey',
     'sso+totp',
-    'sso+recovery_code'
+    'sso+recovery_code',
+    'sso+passkey'
 ]);
 
 const REASONS = Object.freeze({
@@ -34,6 +37,8 @@ const REASONS = Object.freeze({
     mfa_unavailable: 'Two-factor authentication was unavailable.',
     invalid_mfa_code: 'The two-factor code was incorrect.',
     invalid_recovery_code: 'The recovery code was incorrect or already used.',
+    invalid_passkey: 'The passkey could not be verified.',
+    passkey_request_expired: 'The passkey request had expired.',
     mfa_rate_limited: 'Blocked by the two-factor rate limit.',
     mfa_challenge_expired: 'The two-factor challenge had expired.',
     mfa_challenge_invalid: 'The two-factor challenge was no longer valid.',

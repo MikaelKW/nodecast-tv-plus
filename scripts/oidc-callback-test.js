@@ -421,7 +421,8 @@ async function run() {
             assert.equal(handoff.response.headers.get('location'), '/login.html');
             assert.equal(authCookie(jar), undefined, 'No session is issued before the second factor.');
             const pending = await request(`${baseUrl}/api/auth/2fa/challenge`, { jar });
-            assert.deepEqual(pending.payload, { required: true }, 'The session holds a second-factor challenge.');
+            assert.deepEqual(pending.payload, { required: true, methods: ['totp', 'recovery'] },
+                'The session holds a second-factor challenge.');
             assert.equal((await request(`${baseUrl}/api/auth/me`, { jar })).response.status, 401);
 
             // Wait for the next TOTP step so the code is not a replay of the enrolment code.
