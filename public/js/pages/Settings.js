@@ -886,6 +886,149 @@ class SettingsPage {
         }
     }
 
+    loadUsersTab() {
+        this.loadUsers();
+        this.loadMfaRequirement();
+    }
+
+    async loadMfaRequirement() {
+        const toggle = document.getElementById('mfa-requirement-toggle');
+        const status = document.getElementById('mfa-requirement-status');
+        if (!toggle || !status) return;
+        if (!this.mfaRequirementBound) {
+            this.mfaRequirementBound = true;
+            toggle.addEventListener('change', () => {
+                const required = toggle.checked;
+                toggle.checked = !required;
+                this.openMfaRequirementModal(required);
+            });
+        }
+        toggle.disabled = true;
+        try {
+            this.mfaRequirement = await API.twoFactor.requirement();
+        } catch (error) {
+            status.textContent = error.message || 'Could not load the two-factor requirement.';
+            return;
+        }
+        this.renderMfaRequirement();
+    }
+
+    renderMfaRequirement() {
+        const toggle = document.getElementById('mfa-requirement-toggle');
+        const status = document.getElementById('mfa-requirement-status');
+        const state = this.mfaRequirement;
+        if (!toggle || !status || !state) return;
+        const currentUser = this.app.currentUser || {};
+        toggle.checked = state.required;
+        toggle.disabled = false;
+
+        if (currentUser.oidcId) {
+            toggle.disabled = true;
+            status.textContent = 'Only local administrator accounts can change this setting.';
+        } else if (state.required && !state.methodsAvailable) {
+            status.textContent = 'Required, but not enforced: no two-factor method is available on this server, so nobody is locked out. Configure TOTP_ENCRYPTION_KEY or passkeys to enforce it again.';
+        } else if (state.required) {
+            status.textContent = 'Required. Local accounts without a second factor must add one before they can continue.';
+        } else if (!state.methodsAvailable) {
+            toggle.disabled = true;
+            status.textContent = 'Not available: configure TOTP_ENCRYPTION_KEY or passkeys (APP_ORIGIN) before requiring two-factor authentication.';
+        } else if (!currentUser.twoFactorEnabled) {
+            toggle.disabled = true;
+            status.textContent = 'Add a passkey or an authenticator app to your own account under Account before requiring two-factor authentication.';
+        } else {
+            status.textContent = 'Not required. New local accounts are offered two-factor authentication and can skip it.';
+        }
+    }
+
+    async openMfaRequirementModal(required) {
+        const currentUser = this.app.currentUser || {};
+        const passkeyAvailability = currentUser.passkeyCount > 0
+            ? await API.passkeys.list().catch(() => null)
+            : null;
+        const passkeyUsable = currentUser.passkeyCount > 0 && NodeCastPasskeys.usable(passkeyAvailability);
+
+        let overlay = document.getElementById('mfa-requirement-modal');
+        if (!overlay) {
+            overlay = document.createElement('div');
+            overlay.id = 'mfa-requirement-modal';
+            overlay.className = 'modal-overlay';
+            document.body.appendChild(overlay);
+        }
+
+        const factorFields = currentUser.twoFactorEnabled
+            ? NodeCastVerificationFields.html(NodeCastVerificationFields.methodsFor({
+                passkeyCount: currentUser.passkeyCount || 0,
+                totpEnabled: currentUser.totpEnabled,
+                secondFactorEnabled: currentUser.twoFactorEnabled
+            }, { passkeyUsable }), { prefix: 'mfa-requirement', groupClass: 'modal-form-group' })
+            : '';
+        const heading = required ? 'Require two-factor authentication' : 'Stop requiring two-factor authentication';
+        const explanation = required
+            ? 'Local accounts without a passkey or authenticator app, including existing ones, must add one before they can use NodeCast TV Plus. They can still sign out. SSO accounts are not affected.'
+            : 'Local accounts can skip two-factor authentication again and remove their last second factor. Existing passkeys and authenticator apps stay in place.';
+        const submitLabel = required ? 'Require 2FA' : 'Stop requiring 2FA';
+
+        overlay.innerHTML = `
+          <div class="modal" role="dialog" aria-modal="true" aria-labelledby="mfa-requirement-modal-title">
+            <div class="modal-header">
+              <h3 class="modal-title" id="mfa-requirement-modal-title"></h3>
+              <button type="button" class="modal-close" data-close aria-label="Close">&times;</button>
+            </div>
+            <div class="modal-body">
+              <p class="hint" data-explanation></p>
+              <form id="mfa-requirement-form">
+                <div class="modal-form-group">
+                  <label for="mfa-requirement-password">Your current password</label>
+                  <input id="mfa-requirement-password" class="form-input" type="password" autocomplete="current-password" required>
+                </div>
+                ${factorFields}
+                <div class="account-flow-error" role="alert"></div>
+              </form>
+            </div>
+            <div class="modal-footer">
+              <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+              <button type="submit" form="mfa-requirement-form" class="btn btn-primary" data-submit></button>
+            </div>
+          </div>`;
+        overlay.querySelector('.modal-title').textContent = heading;
+        overlay.querySelector('[data-explanation]').textContent = explanation;
+        overlay.querySelector('[data-submit]').textContent = submitLabel;
+
+        const close = () => {
+            overlay.classList.remove('active');
+            overlay.replaceChildren();
+            document.getElementById('mfa-requirement-toggle')?.focus();
+        };
+        overlay.querySelectorAll('[data-close]').forEach(button => button.addEventListener('click', close));
+        overlay.addEventListener('click', event => {
+            if (event.target === overlay) close();
+        }, { once: true });
+        NodeCastVerificationFields.bind(overlay, 'mfa-requirement');
+        overlay.querySelector('form').addEventListener('submit', async event => {
+            event.preventDefault();
+            const submit = overlay.querySelector('[type="submit"]');
+            const error = overlay.querySelector('.account-flow-error');
+            submit.disabled = true;
+            submit.textContent = 'Please wait…';
+            try {
+                this.mfaRequirement = await API.twoFactor.setRequirement({
+                    required,
+                    password: overlay.querySelector('#mfa-requirement-password').value,
+                    ...await NodeCastVerificationFields.payload(overlay, 'mfa-requirement')
+                });
+                close();
+                this.renderMfaRequirement();
+            } catch (requestError) {
+                error.textContent = requestError.message;
+                error.classList.add('show');
+                submit.disabled = false;
+                submit.textContent = submitLabel;
+            }
+        });
+        overlay.classList.add('active');
+        overlay.querySelector('#mfa-requirement-password').focus();
+    }
+
     async openResetTwoFactorModal(userId) {
         const user = this.users.find(candidate => candidate.id === userId);
         if (!user?.twoFactorEnabled) return;
@@ -1146,7 +1289,7 @@ class SettingsPage {
 
         // Load users when switching to users tab
         if (tabName === 'users') {
-            this.loadUsers();
+            this.loadUsersTab();
         }
 
         if (tabName === 'about') {
@@ -1183,6 +1326,11 @@ class SettingsPage {
         }
         if (document.getElementById('tab-logs')?.classList.contains('active')) {
             this.authLogPanel.show();
+        }
+        // The users tab depends on the signed-in account's own security state,
+        // which can change on the Account page while Settings stays on this tab.
+        if (document.getElementById('tab-users')?.classList.contains('active')) {
+            this.loadUsersTab();
         }
 
         // Load sources when page is shown

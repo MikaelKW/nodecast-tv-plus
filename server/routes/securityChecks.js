@@ -40,7 +40,10 @@ function enforceLimiter(res, limiter, key) {
 
 function respondError(res, error, fallback) {
     const status = error.statusCode || 500;
-    res.status(status).json({ error: status === 500 ? fallback : error.message });
+    if (status === 500) return res.status(status).json({ error: fallback });
+    const body = { error: error.message };
+    if (typeof error.code === 'string') body.code = error.code;
+    return res.status(status).json(body);
 }
 
 async function verifyPasswordReauthentication(req, res, user) {

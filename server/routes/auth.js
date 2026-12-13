@@ -6,6 +6,8 @@ const auth = require('../auth');
 const authenticationConfig = require('../config/authentication');
 const { requestBasePath, withBasePath } = require('../config/basePath');
 const twoFactorAuth = require('../services/twoFactorAuth');
+const mfaOnboarding = require('../services/mfaOnboarding');
+const mfaRequirement = require('../services/mfaRequirement');
 const authAudit = require('../services/authAudit');
 const { normalizePreferences } = require('../../public/js/components/SubtitlePreferences');
 const {
@@ -34,6 +36,17 @@ const limitSessionStatus = rateLimit({
     })
 });
 
+// Recording the MFA onboarding choice writes to the user store, so each
+// client gets a request budget. It runs before authentication, so the
+// budget also covers requests that fail to authenticate.
+const limitMfaOnboardingUpdates = rateLimit({
+    limit: 60,
+    windowMs: 60 * 1000,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    message: { error: 'Too many MFA onboarding updates. Try again shortly.' }
+});
+
 function userMutationErrorStatus(error) {
     if (error?.code === 'USERNAME_EXISTS') return 409;
     if (error?.code === 'LAST_ADMIN') return 400;
@@ -60,8 +73,21 @@ auth.configureLocalStrategy(
 );
 
 auth.configureJwtStrategy(
-    async (id) => await db.users.getById(id)
+    async (id) => await db.users.getById(id),
+    {
+        describeAccess: async user => ({
+            mfaEnrollmentRequired: await mfaRequirement.isEnrollmentRequired(user)
+        })
+    }
 );
+auth.setAccessPolicy(mfaRequirement.accessPolicy);
+
+async function ownAccount(user) {
+    return {
+        ...mfaOnboarding.toOwnAccount(user),
+        mfaEnrollmentRequired: await mfaRequirement.isEnrollmentRequired(user)
+    };
+}
 
 // Configure Passport session serialization (required for OIDC)
 auth.configureSessionSerialization(
@@ -387,7 +413,7 @@ router.get('/session', limitSessionStatus, (req, res, next) => {
             // Preserve migration from legacy browser-stored bearer tokens.
             const bearerToken = bearerTokenFromHeader(req.get('authorization'));
             if (bearerToken) auth.setAuthCookie(req, res, bearerToken);
-            return res.json({ authenticated: true, user: db.users.toPublic(user) });
+            return res.json({ authenticated: true, user: await ownAccount(user) });
         } catch (error) {
             return next(error);
         }
@@ -412,7 +438,7 @@ router.get('/me', auth.requireAuth, async (req, res) => {
             auth.setAuthCookie(req, res, bearerToken);
         }
 
-        res.json(db.users.toPublic(user));
+        res.json(await ownAccount(user));
     } catch (err) {
         console.error('Error in /me:', err);
         res.status(500).json({ error: 'Server error' });
@@ -468,6 +494,23 @@ router.put('/me/last-live-channel', auth.requireAuth, async (req, res) => {
 });
 
 /**
+ * Record that the signed-in account has handled its MFA onboarding prompt,
+ * whether it continued to Account security or skipped. Only the caller's own
+ * account can be changed, and repeating the request is harmless.
+ * PUT /api/auth/me/mfa-onboarding
+ */
+router.put('/me/mfa-onboarding', limitMfaOnboardingUpdates, auth.requireAuth, async (req, res) => {
+    try {
+        await db.users.completeMfaOnboarding(req.user.id);
+        res.json({ mfaOnboardingPending: false });
+    } catch (err) {
+        if (err.message === 'User not found') return res.status(404).json({ error: 'User not found' });
+        console.error('Error updating MFA onboarding state:', err.message);
+        res.status(500).json({ error: 'Unable to save MFA onboarding state' });
+    }
+});
+
+/**
  * Get all users (admin only)
  * GET /api/auth/users
  */
@@ -514,7 +557,8 @@ router.post('/users', auth.requireAuth, auth.requireAdmin, async (req, res) => {
         const newUser = await db.users.create({
             username,
             passwordHash,
-            role
+            role,
+            mfaOnboardingPending: true
         });
 
         res.status(201).json(newUser);
