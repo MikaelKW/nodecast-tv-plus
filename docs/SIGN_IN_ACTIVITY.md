@@ -45,7 +45,20 @@ Within each 60-second recording window:
 
 Excess events are counted in summaries rather than recorded individually. These limits affect logging, not authentication decisions. Source/account tracking is bounded. Up to 128 per-account activity summary keys are pending at once. Additional activity beyond that capacity becomes a neutral mixed-activity summary with counts by event, outcome and method, rather than invented account attribution.
 
-Per-account activity summaries retain the account, event type, outcome and method. Completed sign-ins and incomplete two-factor handoffs are never combined into a claimed completed sign-in. Failure summaries do not identify individual accounts or addresses. No summary carries individual IP addresses or flow IDs.
+Per-account activity summaries retain the account, event type, outcome and method. Completed sign-ins and incomplete two-factor handoffs are never combined into a claimed completed sign-in. Failure summaries do not identify individual accounts. Activity summaries carry no addresses, and no summary carries flow IDs.
+
+### Source addresses in failure summaries
+
+Failure summaries include a bounded source-address breakdown, shown under **Source addresses** in the summary details. The row lists how many addresses are shown, with a **+** when the breakdown is partial. Each listed address can be clicked to filter the log by it.
+
+- Each summary lists at most 10 addresses with their attempt counts. Further addresses, and attempts without a usable address, are counted together under **Other or unrecorded addresses**.
+- The summary total is always exact. Listed counts plus the remainder add up to it.
+- When the remainder is not zero, the breakdown is marked as **partial**. Pending counts keep the first 10 addresses seen; when counts are saved into an existing hourly row, the 10 busiest addresses are kept and the rest move to the remainder. A listed count can therefore be lower than that address's actual attempts in the hour.
+- Many distinct addresses cannot add memory, summary rows or stored data beyond this fixed list.
+- The address is the client address resolved through the `trust proxy` configuration, the same address shown as **Client IP** on individual entries. A forwarded header is honored only from a trusted proxy; otherwise the connecting address is used.
+- Summaries saved before this breakdown existed show **Not recorded for this summary**. When such a summary is updated, its earlier attempts are counted as unrecorded addresses.
+
+These addresses are personal data, like the addresses on individual entries. They are visible only to administrators in the sign-in log, follow the same retention and storage allowances because they are stored in the summary row itself, and are never included in the Diagnostics support snapshot.
 
 Counts are normally combined into hourly summary rows, with first and last event times. Pending increments are saved every 30 seconds, on recording-window rollover and during shutdown. Saving again updates the appropriate hourly row rather than adding another row. Storage unavailability can extend an unsaved summary's time range across an hour boundary.
 
@@ -53,7 +66,7 @@ Counts are normally combined into hourly summary rows, with first and last event
 
 Date filters match a summary when any part of its first-to-last time range overlaps the selected dates. The displayed count always covers the **whole summary**, not just the overlapping part. Individual entries continue to match their event time.
 
-Account filters can match per-account activity summaries. IP filters do not match summaries. Failure summaries and mixed-activity overflow summaries have no individual account attribution and therefore do not match account filters. The **Grouped activity**, **Grouped failures** and **Mixed activity** filters make these rows discoverable. Event filters such as **Sign-out** also include per-account summaries of that event.
+Account filters can match per-account activity summaries. IP filters match failure summaries whose source-address breakdown lists a matching address; the displayed count still covers the whole summary. Addresses counted in the remainder cannot be matched. Failure summaries and mixed-activity overflow summaries have no individual account attribution and therefore do not match account filters. The **Grouped activity**, **Grouped failures** and **Mixed activity** filters make these rows discoverable. Event filters such as **Sign-out** also include per-account summaries of that event.
 
 ## Shutdown and recovery
 

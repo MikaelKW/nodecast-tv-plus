@@ -287,7 +287,12 @@ class AuthLogPanel {
         if (entry.reasonText) outcomeCell.append(this.secondary(entry.reasonText));
         row.append(outcomeCell);
 
-        row.append(this.cell(this.filterButton('ip', entry.ip)));
+        const ipCell = this.cell(this.filterButton('ip', entry.ip));
+        const listed = entry.sources?.addresses?.length || 0;
+        if (listed) {
+            ipCell.replaceChildren(this.secondary(`${listed}${entry.sources.partial ? '+' : ''} ${listed === 1 && !entry.sources.partial ? 'address' : 'addresses'}`));
+        }
+        row.append(ipCell);
         row.append(this.cell(entry.client));
 
         return [row, details];
@@ -303,7 +308,8 @@ class AuthLogPanel {
             dt.textContent = term;
             if (hint) dt.title = hint;
             const dd = document.createElement('dd');
-            dd.textContent = value === null || value === undefined || value === '' ? '—' : String(value);
+            if (value instanceof Node) dd.append(value);
+            else dd.textContent = value === null || value === undefined || value === '' ? '—' : String(value);
             group.append(dt, dd);
             list.append(group);
         };
@@ -327,6 +333,8 @@ class AuthLogPanel {
                 add('Activity counts', Object.entries(entry.activityCounts)
                     .map(([kind, count]) => `${AuthLogPanel.activityCountLabel(kind)}: ${count}`).join(' · '), { wide: true });
             }
+            if (entry.event === 'failure_summary') add('Source addresses', this.renderSources(entry), { wide: true,
+                hint: 'Client addresses resolved through the trusted proxy settings' });
         }
         add('Client IP', entry.ip, { hint: 'Resolved through the trusted proxy settings' });
         add('Received from', entry.peerIp, { hint: 'The address that connected to the server: a proxy or the client itself' });
@@ -338,6 +346,30 @@ class AuthLogPanel {
         add('Flow ID', entry.flowId, { hint: 'Shared by the steps of one two-factor sign-in' });
         add('User agent', entry.userAgent, { wide: true });
         return list;
+    }
+
+    /**
+     * Bounded address breakdown of a failure summary. Only the busiest
+     * addresses are listed; the rest are counted together, so listed counts
+     * plus the remainder always equal the summary total.
+     */
+    renderSources(entry) {
+        const sources = entry.sources;
+        if (!sources) return 'Not recorded for this summary.';
+        const container = document.createElement('span');
+        container.className = 'auth-log-sources';
+        sources.addresses.forEach(({ ip, count }, index) => {
+            if (index) container.append(document.createTextNode(' · '));
+            container.append(this.filterButton('ip', ip), document.createTextNode(`: ${count}`));
+        });
+        if (sources.other) {
+            if (sources.addresses.length) container.append(document.createTextNode(' · '));
+            container.append(document.createTextNode(`Other or unrecorded addresses: ${sources.other}`));
+        }
+        if (sources.partial) {
+            container.append(this.secondary('Partial breakdown: not every address is listed. The total is exact; a listed count can be lower than that address\'s actual attempts.'));
+        }
+        return container;
     }
 
     async loadRetention() {
