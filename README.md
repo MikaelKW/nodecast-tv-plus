@@ -361,6 +361,19 @@ Common adjustments under **Settings > Transcoding**:
 
 HLS is preferred. Raw MPEG-TS streams are automatically remuxed when required. RTMP and RTSP cannot be played directly by web browsers.
 
+### Catch-up from the provider archive
+
+Xtream providers can keep recent programmes of some channels in a TV archive. When a channel has one, its past programmes in the **TV Guide** show a ↺ mark. Open a programme and choose **Watch** (or **Watch from start** while it is still on) to play it on the Watch page.
+
+- The scrubber and skip buttons cover the whole programme. Positions beyond what has already loaded are requested from the provider from that point on.
+- **Watch live** switches to the same channel live.
+- How many days are available and which channels have an archive is set by the provider. NodeCast TV Plus reads it from the channel list on every sync.
+- Start times are sent in the provider's time zone, as reported by the provider. Without one, UTC is used.
+- Before playback starts, the provider's own programme list is checked for whether it kept the programme, so a refusal is shown in the programme details. This uses the provider API, not a stream connection, so it also works with accounts limited to one stream.
+- Catch-up programmes are not added to the watch history.
+
+Catch-up is available for Xtream sources only. M3U playlists with catch-up attributes are not supported yet. Pausing or rewinding live TV without a provider archive is a separate feature (#437).
+
 ### Mobile playback, audio recovery and subtitle selection
 
 - **Fullscreen on phones.** The Watch player fits short portrait and landscape screens below the navigation bar. When the browser cannot put the whole player in fullscreen, as on iPhone, the video's native fullscreen is used instead. Playback and the selected subtitles continue when entering and leaving fullscreen.

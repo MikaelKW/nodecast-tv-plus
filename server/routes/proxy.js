@@ -27,6 +27,7 @@ const {
     SingleFlight
 } = require('../services/requestControls');
 const catalogueService = require('../services/catalogueService');
+const catchup = require('../services/catchup');
 
 const logSafeError = (message, err) => console.error(message, redactText(err?.stack || err));
 const MAX_HLS_MANIFEST_BYTES = 5 * 1024 * 1024;
@@ -424,6 +425,96 @@ router.get('/xtream/:sourceId/stream/:streamId/:type?', async (req, res) => {
     } catch (err) {
         logSafeError('Error getting stream URL:', err);
         res.status(500).json({ error: 'Failed to get stream URL' });
+    }
+});
+
+// The provider's time zone addresses timeshift start times. It comes from
+// the cached account response; without it, UTC is the documented default.
+async function providerTimeZone(source) {
+    const read = () => cache.get('xtream', source.id, 'auth', 300000);
+    let data = read();
+    if (!data) {
+        try {
+            data = await upstreamSingleFlight.run(`auth:${source.id}`, async () => {
+                const latestCached = read();
+                if (latestCached) return latestCached;
+                return xtreamApi.createFromSource(source).authenticate();
+            });
+            cache.set('xtream', source.id, 'auth', data);
+        } catch (err) {
+            logSafeError('Xtream time zone lookup failed:', err);
+            return null;
+        }
+    }
+    return catchup.normalizeTimeZone(data?.server_info?.timezone);
+}
+
+// The provider's guide for one channel, with `has_archive` per programme,
+// and when it was requested: a programme that was still on air then is not
+// marked yet, however long ago it has ended since. It is only advisory: an
+// error or an unexpected answer leaves the decision to playback. Cached
+// briefly so seeks within a programme reuse it.
+const ARCHIVE_TABLE_TTL_MS = 2 * 60 * 1000;
+const archiveTables = new Map();
+async function providerArchiveTable(source, streamId) {
+    const key = `${source.id}:${streamId}`;
+    const cached = archiveTables.get(key);
+    if (cached && Date.now() - cached.time < ARCHIVE_TABLE_TTL_MS) return cached;
+    const time = Date.now();
+    let table = null;
+    try {
+        table = await upstreamSingleFlight.run(`archive:${key}`, () => (
+            xtreamApi.createFromSource(source).getSimpleDateTable(streamId)
+        ));
+    } catch (err) {
+        logSafeError('Xtream archive guide lookup failed:', err);
+        return { time, table: null };
+    }
+    const entry = { time, table };
+    archiveTables.delete(key);
+    archiveTables.set(key, entry);
+    while (archiveTables.size > 100) archiveTables.delete(archiveTables.keys().next().value);
+    return entry;
+}
+
+// Catch-up: the provider's recording of a past programme on an
+// archive-enabled channel, starting at `start` and ending at `end`.
+router.get('/xtream/:sourceId/catchup/:streamId', limitUpstreamMetadata, async (req, res) => {
+    try {
+        const resolved = await requireLiveCatalogueSource(req, res);
+        if (!resolved) return;
+        if (resolved.source.type !== 'xtream') {
+            return res.status(404).json({ error: 'Catch-up is available for Xtream sources only' });
+        }
+
+        const channel = catalogueService.getLiveChannel(resolved.sourceId, req.params.streamId);
+        if (!channel) return res.status(404).json({ error: 'Channel not found' });
+
+        const request = catchup.resolveRequest({
+            start: req.query.start,
+            end: req.query.end,
+            window: catchup.archiveWindow(channel)
+        });
+        const timeZone = await providerTimeZone(resolved.source);
+        const url = catchup.buildTimeshiftUrl(
+            resolved.source, channel.stream_id, request.providerStart, request.minutes, timeZone
+        );
+        // The provider's guide says whether it kept the programme. Opening
+        // the recording itself to find out would take a second stream
+        // connection while the current playback still holds one.
+        const archive = await providerArchiveTable(resolved.source, channel.stream_id);
+        catchup.assertArchived(archive.table, request.requestedStart, archive.time);
+        res.json({
+            url,
+            providerStart: new Date(request.providerStart).toISOString(),
+            minutes: request.minutes
+        });
+    } catch (err) {
+        if (err.statusCode && (err.statusCode < 500 || err.statusCode === 502)) {
+            return res.status(err.statusCode).json({ error: err.message });
+        }
+        logSafeError('Catch-up URL error:', err);
+        res.status(500).json({ error: 'Failed to get catch-up URL' });
     }
 });
 
