@@ -183,6 +183,8 @@ The `/app/data` volume contains users, sources, settings, favorites, and watch h
 
 To roll back, restore the pre-upgrade data backup and use the previous image tag. Downgrading a data volume already modified by a newer release is not guaranteed.
 
+See [upgrade, backup and rollback](docs/UPGRADING.md) for backup steps and version-specific notes. v2.8.0 converts catalogue and watch-history data automatically on its first start, so that start can take longer than usual and temporarily needs extra free disk space.
+
 <details>
 <summary><strong>Updating a container created with Docker run</strong></summary>
 
@@ -289,6 +291,10 @@ APP_ORIGIN=https://tv.example.com
 
 `APP_ORIGIN` fixes the same-origin check for local sign-in. HLS playlists rewritten by the backend proxy use root-relative URLs, so stream requests inherit the page scheme and work over HTTP and HTTPS alike. For advanced topologies, `TRUST_PROXY` overrides which proxy hops are trusted: `false` disables header trust, a number from 0 to 10 sets the maximum proxy hop count, and a comma-separated subnet list names trusted hops explicitly. The value `true` is rejected and falls back to the default private-network list.
 
+Password and passwordless passkey sign-in use the same address policy, with separate failed-attempt allowances. Forwarded client addresses are used only with an explicit `TRUST_PROXY` configuration that differs from the default private-network list and is not `false` or `0`. An omitted setting or `true` keeps that default connecting-address policy for these limits. IPv4-mapped addresses are normalized to IPv4, and IPv6 addresses in one `/56` share an allowance. A separate password allowance caps failures for one account across clients of the same proxy at 25 per 15 minutes; a successful sign-in does not clear that shared count.
+
+For per-client sign-in allowances behind a reverse proxy, configure only verified proxy hops. Prefer a stable proxy address, or a dedicated proxy-only network range if container addresses change on recreation. A general LAN/Docker subnet or a gateway address shared with direct connections is not a proxy-only boundary. This topology requires access to NodeCast's backend port to be restricted to the proxy, and the proxy must replace incoming forwarding headers with the client information it verifies. Trusting a hop count requires the same controlled network path, including any shorter routes. The password account cap is not a replacement for these deployment boundaries. The address that delivered a request in Settings > Logs helps identify the path, but that address alone does not establish that it is safe to trust.
+
 When publishing at a subpath such as `https://tv.example.com/nodecast/`:
 
 ```env
@@ -312,6 +318,26 @@ OIDC_CALLBACK_URL=https://tv.example.com/nodecast/api/auth/oidc/callback
 
 Source settings can control whether content appears in Live TV, Movies, or Series. The **Manage Content** tab controls individual groups and channels.
 
+For Xtream sources, administrators see the provider-reported account status below each source: active, trial, expired or another provider status, the end date, and connection usage when the provider reports it. **Test** refreshes the status; otherwise it is cached for 30 seconds. The values are a snapshot from the provider, not a live connection counter. Provider credentials are not included in the response, and source management remains available when the provider does not return account information.
+
+<p align="center">
+  <img src="docs/images/xtream-account-status.png" width="70%" alt="Xtream account status below a source in Settings" />
+</p>
+
+## Live TV channel list
+
+On desktop-width windows (769 pixels and wider), the Live TV channel list can be resized while a channel is playing:
+
+- Drag the edge between the channel list and the player with a mouse, pen or touch.
+- Focus the edge with <kbd>Tab</kbd> and use <kbd>Left</kbd>/<kbd>Right</kbd> to resize. Hold <kbd>Shift</kbd> for larger steps. <kbd>Home</kbd> and <kbd>End</kbd> select the narrowest and widest size.
+- Double-click the edge or press <kbd>Escape</kbd> while it is focused to return to the default width.
+
+The width ranges from 220 to 640 pixels and never exceeds 60% of the window. It is saved per browser, not per account. Narrow windows and phones keep the existing channel drawer.
+
+<p align="center">
+  <img src="docs/images/live-tv-resizable-channel-list.png" width="70%" alt="Live TV with a widened channel list" />
+</p>
+
 ## Playback and transcoding
 
 Keep **Auto Transcode (Smart)** enabled unless troubleshooting a specific provider. NodeCast TV Plus probes each stream and chooses direct playback, remuxing, audio conversion, or full transcoding as needed.
@@ -334,6 +360,12 @@ Common adjustments under **Settings > Transcoding**:
 | Constant buffering | Lower the maximum resolution or quality preset, check available CPU/GPU and network capacity, and compare HLS with MPEG-TS output when the Xtream provider offers both. |
 
 HLS is preferred. Raw MPEG-TS streams are automatically remuxed when required. RTMP and RTSP cannot be played directly by web browsers.
+
+### Mobile playback, audio recovery and subtitle selection
+
+- **Fullscreen on phones.** The Watch player fits short portrait and landscape screens below the navigation bar. When the browser cannot put the whole player in fullscreen, as on iPhone, the video's native fullscreen is used instead. Playback and the selected subtitles continue when entering and leaving fullscreen.
+- **HLS audio recovery.** In Chromium-based browsers, some HLS streams lose audio after a discontinuity, such as an advertising break. Live TV and the Watch player then refresh the browser's media decoder on the same stream, keeping the playback position, pause state and selected subtitles. Recovery also handles media errors, is limited to three attempts within 30 seconds and is cancelled when another stream starts. It does not resolve every provider-related audio interruption. Native HLS playback, such as in Safari, is unchanged.
+- **Subtitle selection.** The Live TV subtitle menu lists only subtitle and caption tracks of the current stream; metadata tracks and tracks left over from a previous stream are not shown. Forced and SDH variants are labelled, and identically named tracks are numbered. **Off** and a manual choice are kept during audio recovery.
 
 ### Personal subtitle preferences
 
@@ -501,7 +533,7 @@ SSO accounts use the identity provider's authentication and MFA policy.
 
 Administrators can review sign-in activity under **Settings > Logs**. Each entry records the time, the account or attempted username, the event (sign-in, sign-out or initial setup), the outcome and reason, the method (password, SSO or passkey, with the authenticator code, recovery code or passkey used as a second step), the client IP address, the address that delivered the request, the trusted forwarding chain, the host name used, and the browser user agent. Both steps of a two-factor sign-in share a flow ID, and a successful sign-in is recorded only after every required step has completed.
 
-Entries can be filtered by date, account, IP address, outcome and event. They are stored in `/app/data/content.db`, survive restarts, and are removed after a configurable retention period (default 90 days) or beyond a maximum number of entries (default 50,000). Password and verification-code fields, recovery-code fields, session cookies and authentication tokens are excluded from recording. Attempted usernames are recorded as entered, subject to length and character limits, and can contain sensitive information accidentally entered in that field.
+Entries can be filtered by date, account, IP address, outcome and event. They are stored in `/app/data/content.db`, survive restarts, and are removed after a configurable retention period (default 90 days) or beyond a maximum number of entries (default 50,000). Password and verification-code fields, recovery-code fields, passkey responses, session cookies and authentication tokens are excluded from recording. Attempted usernames are recorded as entered, subject to length and character limits, and can contain sensitive information accidentally entered in that field.
 
 Repeated activity and failures can be grouped into counted summaries. Successful activity, challenged two-factor evidence and ordinary failures have separate storage allowances, and protected activity is shared fairly between accounts. Pending counts are saved periodically and during shutdown, but an abrupt crash or storage failure can lose unsaved counts. See [sign-in activity and retention](docs/SIGN_IN_ACTIVITY.md) for grouping, filtering, retention limits and recovery behaviour.
 
@@ -513,7 +545,7 @@ The client IP address follows `TRUST_PROXY`: behind a trusted reverse proxy it i
 
 Downgrading from NodeCast TV Plus back to upstream NodeCast TV after Plus has opened the data volume is not supported. Returning to upstream requires restoring the complete backup created before migration.
 
-The current release verifies upgrades from the last formal upstream release (`v2.1.1`), upstream internal version `2.1.4`, and the previous stable NodeCast TV Plus release. The automated release gate checks that accounts, source configuration, settings, favorites, history, hidden content, and authentication data survive the upgrade.
+The current release verifies upgrades from upstream NodeCast TV `v2.1.1` and internal version `2.1.4`, and from NodeCast TV Plus `v2.7.2`. Upgrades from upstream `v2.2.1` and later are outside the verified migration scope for this release. The automated release gate checks that accounts, source configuration, settings, favorites, history, hidden content, and authentication data survive the upgrade.
 
 Before migrating:
 

@@ -3,8 +3,10 @@ const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+const { test } = require('node:test');
+const { testProductionUserRoutes } = require('./helpers/productionUserRoutes');
 
-async function run() {
+test('Administrator preservation and live account management', { timeout: 90000 }, async context => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'nodecast-user-management-'));
     process.env.NODECAST_DATA_DIR = directory;
     process.env.NODE_ENV = 'test';
@@ -32,33 +34,35 @@ async function run() {
         assert.equal(rejected[0].reason.code, 'LAST_ADMIN');
     }
     try {
-        let admins = await seed();
-        assertConflict(await Promise.allSettled(admins.map(user => db.users.update(user.id, { role: 'viewer' }))));
-        await assertOneAdmin();
-        admins = await seed();
-        assertConflict(await Promise.allSettled(admins.map(user => db.users.delete(user.id))));
-        await assertOneAdmin();
-        for (const deleteFirst of [false, true]) {
-            admins = await seed();
-            const operations = [() => db.users.update(admins[0].id, { role: 'viewer' }),
-                () => db.users.delete(admins[1].id)];
-            if (deleteFirst) operations.reverse();
-            assertConflict(await Promise.allSettled(operations.map(operation => operation())));
+        await context.test('database races and rejected updates preserve an administrator', async () => {
+            let admins = await seed();
+            assertConflict(await Promise.allSettled(admins.map(user => db.users.update(user.id, { role: 'viewer' }))));
             await assertOneAdmin();
-        }
+            admins = await seed();
+            assertConflict(await Promise.allSettled(admins.map(user => db.users.delete(user.id))));
+            await assertOneAdmin();
+            for (const deleteFirst of [false, true]) {
+                admins = await seed();
+                const operations = [() => db.users.update(admins[0].id, { role: 'viewer' }),
+                    () => db.users.delete(admins[1].id)];
+                if (deleteFirst) operations.reverse();
+                assertConflict(await Promise.allSettled(operations.map(operation => operation())));
+                await assertOneAdmin();
+            }
 
-        // Rejected compound updates must not partially change other fields.
-        const remaining = (await db.users.getAll()).find(user => user.role === 'admin');
-        const before = await fs.readFile(path.join(directory, 'db.json'), 'utf8');
-        await assert.rejects(db.users.update(remaining.id, { role: 'viewer', username: 'MustNotPersist' }),
-            error => error.code === 'LAST_ADMIN');
-        assert.equal(await fs.readFile(path.join(directory, 'db.json'), 'utf8'), before);
-        await db.users.update(remaining.id, { username: 'RenamedAdmin', role: 'admin' });
-        const viewer = await db.users.create({ username: 'SequentialViewer', role: 'viewer' });
-        await db.users.update(viewer.id, { role: 'admin' });
-        await db.users.update(remaining.id, { role: 'viewer' });
-        await db.users.delete(remaining.id);
-        await assertOneAdmin();
+            // Rejected compound updates must not partially change other fields.
+            const remaining = (await db.users.getAll()).find(user => user.role === 'admin');
+            const before = await fs.readFile(path.join(directory, 'db.json'), 'utf8');
+            await assert.rejects(db.users.update(remaining.id, { role: 'viewer', username: 'MustNotPersist' }),
+                error => error.code === 'LAST_ADMIN');
+            assert.equal(await fs.readFile(path.join(directory, 'db.json'), 'utf8'), before);
+            await db.users.update(remaining.id, { username: 'RenamedAdmin', role: 'admin' });
+            const viewer = await db.users.create({ username: 'SequentialViewer', role: 'viewer' });
+            await db.users.update(viewer.id, { role: 'admin' });
+            await db.users.update(remaining.id, { role: 'viewer' });
+            await db.users.delete(remaining.id);
+            await assertOneAdmin();
+        });
 
         const express = require('express');
         const auth = require('../server/auth');
@@ -66,13 +70,8 @@ async function run() {
         app.use(express.json());
         app.use(auth.passport.initialize());
         app.use('/api/auth', require('../server/routes/auth'));
-        // This suite sends real bearer-authenticated requests, not sessions.
-        // Supply the legacy router's current-user context only after verifying
-        // the token; no cookie-session middleware is needed in this fixture.
-        app.use('/api/users', auth.requireAuth, (req, res, next) => {
-            req.session = { userId: req.user.id };
-            next();
-        }, require('../server/routes/users'));
+        // Match the live route; production does not mount the legacy /api/users
+        // router. Bearer requests need no synthetic cookie-session middleware.
         server = app.listen(0, '127.0.0.1');
         await new Promise((resolve, reject) => { server.once('listening', resolve); server.once('error', reject); });
         const base = `http://127.0.0.1:${server.address().port}`;
@@ -115,63 +114,64 @@ async function run() {
             }
         }
 
-        // Current and legacy routes must preserve the same invariant, even
-        // when requests enter through different routes.
-        for (const paths of [['/api/auth/users', '/api/auth/users'], ['/api/users', '/api/users'],
-            ['/api/auth/users', '/api/users']]) {
-            admins = await seed();
-            const methods = paths.map(prefix => prefix === '/api/auth/users'
-                ? [db.users, 'update'] : [db, 'mutateDb']);
-            await race(admins.map((user, index) => () => request(`${paths[index]}/${user.id}`, 'PUT', user, { role: 'viewer' })),
-                methods.filter(([object, key], index, all) => all.findIndex(item => item[0] === object && item[1] === key) === index));
-        }
-        for (const prefix of ['/api/auth/users', '/api/users']) {
-            admins = await seed();
-            await race([
-                () => request(`${prefix}/${admins[0].id}`, 'PUT', admins[0], { role: 'viewer' }),
-                () => request(`${prefix}/${admins[1].id}`, 'DELETE', admins[0])
-            ], prefix === '/api/auth/users' ? [[db.users, 'update'], [db.users, 'delete']] : [[db, 'mutateDb']]);
+        await context.test('live routes preserve an administrator under concurrent mutations', async () => {
+            let admins = await seed();
+            await race(admins.map(user => () => request(`/api/auth/users/${user.id}`, 'PUT', user, { role: 'viewer' })),
+                [[db.users, 'update']]);
+            for (const deleteFirst of [false, true]) {
+                admins = await seed();
+                const calls = [
+                    () => request(`/api/auth/users/${admins[0].id}`, 'PUT', admins[0], { role: 'viewer' }),
+                    () => request(`/api/auth/users/${admins[1].id}`, 'DELETE', admins[0])
+                ];
+                if (deleteFirst) calls.reverse();
+                await race(calls, [[db.users, 'update'], [db.users, 'delete']]);
+            }
             admins = await seed();
             await race([
-                () => request(`${prefix}/${admins[1].id}`, 'DELETE', admins[0]),
-                () => request(`${prefix}/${admins[0].id}`, 'DELETE', admins[1])
-            ], prefix === '/api/auth/users' ? [[db.users, 'delete']] : [[db, 'mutateDb']]);
-        }
+                () => request(`/api/auth/users/${admins[1].id}`, 'DELETE', admins[0]),
+                () => request(`/api/auth/users/${admins[0].id}`, 'DELETE', admins[1])
+            ], [[db.users, 'delete']]);
+        });
 
-        admins = await seed();
-        assert.equal((await request(`/api/auth/users/${admins[0].id}`, 'DELETE', admins[0])).status, 400);
-        const ordinary = await db.users.create({ username: 'OrdinaryViewer', role: 'viewer' });
-        for (const prefix of ['/api/auth/users', '/api/users']) {
-            assert.equal((await request(`${prefix}/${admins[0].id}`, 'DELETE', admins[0])).status, 400);
-            assert.equal((await request(`${prefix}/${admins[0].id}`, 'PUT', null, { role: 'viewer' })).status, 401);
-            assert.equal((await request(`${prefix}/${admins[0].id}`, 'PUT', ordinary, { role: 'viewer' })).status, 403);
-            assert.equal((await request(`${prefix}/${admins[0].id}`, 'DELETE', ordinary)).status, 403);
-            assert.equal((await request(`${prefix}/${admins[0].id}`, 'PUT', admins[1], { role: 'invalid' })).status, 400);
-        }
-        assert.equal((await request(`/api/auth/users/${ordinary.id}`, 'PUT', admins[0], { username: 'EditedViewer' })).status, 200);
-        // Replacing a password through either route voids steps that the
-        // previous password authorized; other edits leave them valid.
-        const epoch = async () => db.userSecurity.authEpoch(await db.users.getById(ordinary.id));
-        for (const prefix of ['/api/auth/users', '/api/users']) {
-            const before = await epoch();
-            assert.equal((await request(`${prefix}/${ordinary.id}`, 'PUT', admins[0], { username: `Edited${prefix.length}` })).status, 200);
-            assert.equal(await epoch(), before, 'A username change must not void pending security steps.');
-            assert.equal((await request(`${prefix}/${ordinary.id}`, 'PUT', admins[0], { password: 'replacement-password' })).status, 200);
-            assert.equal(await epoch(), before + 1, `${prefix} must advance the security epoch when the password changes.`);
-        }
-        assert.equal((await request(`/api/auth/users/${ordinary.id}`, 'DELETE', admins[0])).status, 200);
-        // A route check must use current stored roles rather than JWT roles.
-        await db.users.update(admins[1].id, { role: 'viewer' });
-        assert.equal((await request(`/api/auth/users/${admins[0].id}`, 'PUT', admins[1], { role: 'viewer' })).status, 403);
-        assert.equal((await request(`/api/auth/users/${admins[0].id}`, 'PUT', admins[0], { role: 'viewer' })).status, 400);
+        await context.test('live routes enforce permissions, stored roles and password-change state', async () => {
+            const admins = await seed();
+            assert.equal((await request(`/api/auth/users/${admins[0].id}`, 'DELETE', admins[0])).status, 400);
+            const ordinary = await db.users.create({ username: 'OrdinaryViewer', role: 'viewer' });
+            for (const prefix of ['/api/auth/users']) {
+                assert.equal((await request(`${prefix}/${admins[0].id}`, 'DELETE', admins[0])).status, 400);
+                assert.equal((await request(`${prefix}/${admins[0].id}`, 'PUT', null, { role: 'viewer' })).status, 401);
+                assert.equal((await request(`${prefix}/${admins[0].id}`, 'PUT', ordinary, { role: 'viewer' })).status, 403);
+                assert.equal((await request(`${prefix}/${admins[0].id}`, 'DELETE', ordinary)).status, 403);
+                assert.equal((await request(`${prefix}/${admins[0].id}`, 'PUT', admins[1], { role: 'invalid' })).status, 400);
+            }
+            assert.equal((await request(`/api/auth/users/${ordinary.id}`, 'PUT', admins[0], { username: 'EditedViewer' })).status, 200);
+            // Replacing a password through the live route voids steps that the
+            // previous password authorized; other edits leave them valid.
+            const epoch = async () => db.userSecurity.authEpoch(await db.users.getById(ordinary.id));
+            for (const prefix of ['/api/auth/users']) {
+                const before = await epoch();
+                assert.equal((await request(`${prefix}/${ordinary.id}`, 'PUT', admins[0], { username: `Edited${prefix.length}` })).status, 200);
+                assert.equal(await epoch(), before, 'A username change must not void pending security steps.');
+                assert.equal((await request(`${prefix}/${ordinary.id}`, 'PUT', admins[0], { password: crypto.randomBytes(24).toString('hex') })).status, 200);
+                assert.equal(await epoch(), before + 1, `${prefix} must advance the security epoch when the password changes.`);
+            }
+            assert.equal((await request(`/api/auth/users/${ordinary.id}`, 'DELETE', admins[0])).status, 200);
+            // A route check must use current stored roles rather than JWT roles.
+            await db.users.update(admins[1].id, { role: 'viewer' });
+            assert.equal((await request(`/api/auth/users/${admins[0].id}`, 'PUT', admins[1], { role: 'viewer' })).status, 403);
+            assert.equal((await request(`/api/auth/users/${admins[0].id}`, 'PUT', admins[0], { role: 'viewer' })).status, 400);
+        });
 
-        delete require.cache[require.resolve('../server/db')];
-        const restarted = require('../server/db');
-        assert.equal((await restarted.users.getAll()).filter(user => user.role === 'admin').length, 1);
-        console.log('Administrator preservation and account-management regression checks passed.');
+        await context.test('administrator state survives reloading the data store', async () => {
+            delete require.cache[require.resolve('../server/db')];
+            const restarted = require('../server/db');
+            assert.equal((await restarted.users.getAll()).filter(user => user.role === 'admin').length, 1);
+        });
+        await context.test('production mounts account CRUD on /api/auth/users',
+            child => testProductionUserRoutes(child, directory));
     } finally {
         if (server) await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
-        await fs.rm(directory, { recursive: true, force: true });
+        await fs.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
-}
-run().catch(error => { console.error(error); process.exitCode = 1; });
+});
