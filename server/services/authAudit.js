@@ -675,12 +675,27 @@ function createAuthAudit({
         };
     }
 
+    /** Grouped events not yet saved, for example after a failed flush. */
+    function pendingCount() {
+        let count = 0;
+        for (const summary of [pending.ordinary, pending.mfa, pendingActivityOverflow, ...pendingActivity.values()]) {
+            if (summary) count = Math.min(Number.MAX_SAFE_INTEGER, count + summary.count);
+        }
+        return count;
+    }
+
     /**
      * Query entries, newest first. Filters: from/to (ISO time or epoch ms),
      * account (username substring, case-insensitive), ip (prefix), outcome,
      * event and method.
      */
     function query(filters = {}) {
+        // Save grouped counts before reading, so a refresh shows them without
+        // waiting for the periodic flush. The flush and this read run in the same
+        // synchronous turn and pending counts are cleared only after their
+        // transaction commits, so every event is counted exactly once. A recent
+        // failed flush is not retried here; the response reports what is unsaved.
+        flushPending({ force: false });
         const where = [];
         const params = [];
 
@@ -739,7 +754,8 @@ function createAuthAudit({
             total,
             page,
             pageSize,
-            pages
+            pages,
+            pendingGroupedEvents: pendingCount()
         };
     }
 
