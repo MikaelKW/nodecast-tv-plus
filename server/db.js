@@ -659,6 +659,30 @@ function mutateUserSecurity(id, mutator) {
   });
 }
 
+function insertUser(db, userData) {
+  const usernameKey = getUsernameKey(userData.username);
+  if (db.users.some(u => getUsernameKey(u.username) === usernameKey)) {
+    throw createUsernameConflictError();
+  }
+
+  const newUser = {
+    id: db.nextId++,
+    username: userData.username,
+    // For OIDC users, passwordHash is optional.
+    passwordHash: userData.passwordHash || null,
+    role: userData.role || 'viewer',
+    oidcId: userData.oidcId || null,
+    email: userData.email || null,
+    subtitlePreferences: normalizePreferences(userData.subtitlePreferences),
+    liveTvPreferences: normalizeLiveTvPreferences(userData.liveTvPreferences),
+    lastLiveChannel: normalizeLastLiveChannel(userData.lastLiveChannel),
+    createdAt: new Date().toISOString()
+  };
+
+  db.users.push(newUser);
+  return toPublicUser(newUser);
+}
+
 // User operations
 const users = {
   toPublic: toPublicUser,
@@ -699,28 +723,14 @@ const users = {
   },
 
   async create(userData) {
+    return mutateDb(db => ({ result: insertUser(db, userData) }));
+  },
+
+  async createFirstAdmin(userData) {
     return mutateDb(db => {
-      const usernameKey = getUsernameKey(userData.username);
-      if (db.users.some(u => getUsernameKey(u.username) === usernameKey)) {
-        throw createUsernameConflictError();
-      }
-
-      const newUser = {
-        id: db.nextId++,
-        username: userData.username,
-        // For OIDC users, passwordHash is optional.
-        passwordHash: userData.passwordHash || null,
-        role: userData.role || 'viewer',
-        oidcId: userData.oidcId || null,
-        email: userData.email || null,
-        subtitlePreferences: normalizePreferences(userData.subtitlePreferences),
-        liveTvPreferences: normalizeLiveTvPreferences(userData.liveTvPreferences),
-        lastLiveChannel: normalizeLastLiveChannel(userData.lastLiveChannel),
-        createdAt: new Date().toISOString()
-      };
-
-      db.users.push(newUser);
-      return { result: toPublicUser(newUser) };
+      // Check the current queued snapshot, not the earlier setup-page read.
+      if (db.users.length > 0) return { changed: false, result: null };
+      return { result: insertUser(db, { ...userData, role: 'admin' }) };
     });
   },
 

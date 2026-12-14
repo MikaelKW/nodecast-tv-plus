@@ -252,11 +252,15 @@ router.post('/setup', async (req, res) => {
 
         // Create admin user
         const passwordHash = await auth.hashPassword(password);
-        const adminUser = await db.users.create({
+        const adminUser = await db.users.createFirstAdmin({
             username,
             passwordHash,
             role: 'admin'
         });
+
+        if (!adminUser) {
+            return res.status(400).json({ error: 'Setup already completed' });
+        }
 
         // Generate token for immediate login
         const token = auth.generateToken(adminUser);
