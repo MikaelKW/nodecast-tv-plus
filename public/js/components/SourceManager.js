@@ -4,7 +4,8 @@
  */
 
 class SourceManager {
-    constructor() {
+    constructor(app) {
+        this.app = app;
         this.xtreamList = document.getElementById('xtream-list');
         this.m3uList = document.getElementById('m3u-list');
         this.epgList = document.getElementById('epg-list');
@@ -1822,18 +1823,31 @@ class SourceManager {
     /**
      * Poll sync status periodically
      */
+    stopSyncStatusPolling() {
+        this.syncPollGeneration = (this.syncPollGeneration || 0) + 1;
+        clearTimeout(this.syncPollTimeout);
+        this.syncPollTimeout = null;
+    }
+
     async pollSyncStatus() {
+        this.stopSyncStatusPolling();
+        const generation = this.syncPollGeneration;
+        const isCurrent = () => this.app?.currentUser?.role === 'admin'
+            && this.syncPollGeneration === generation;
+        if (!isCurrent()) return;
         const poll = async () => {
+            if (!isCurrent()) return;
+            this.syncPollTimeout = null;
             try {
                 const statuses = await API.sources.getStatus();
-                this.updateSyncStatus(statuses);
+                if (isCurrent()) this.updateSyncStatus(statuses);
             } catch (err) {
-                console.warn('Error polling sync status:', err);
+                if (isCurrent()) console.warn('Error polling sync status:', err);
             }
             // Poll every 3 seconds
-            this.syncPollTimeout = setTimeout(poll, 3000);
+            if (isCurrent()) this.syncPollTimeout = setTimeout(poll, 3000);
         };
-        poll();
+        return poll();
     }
 
     /**
