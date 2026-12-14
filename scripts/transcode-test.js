@@ -284,6 +284,9 @@ async function main() {
         audioChannels: 2
     });
     const selectedAudioArgs = selectedAudioSession.buildFFmpegArgs();
+    assert.equal(selectedAudioArgs.filter(value => value === '-user_agent').length, 1,
+        'A transcode session passes User-Agent once.');
+    assert.ok(selectedAudioArgs.indexOf('-user_agent') < selectedAudioArgs.indexOf('-i'));
     const selectedAudioMap = selectedAudioArgs.findIndex((value, index) => (
         value === '-map' && selectedAudioArgs[index + 1] === '0:3?'
     ));

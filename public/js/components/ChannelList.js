@@ -140,16 +140,22 @@ class ChannelList {
     }
 
     /**
-     * Expand all groups
+     * Groups participating in bounded expand/collapse controls
      */
+    boundedGroupNames() {
+        return [
+            ...(this.favoriteChannels.length ? ['Favorites'] : []),
+            ...this.boundedGroups.map(group => group.name)
+        ];
+    }
+
     expandAll() {
         if (this.boundedMode) {
             // Mark every header as expanded, but let the viewport observer
             // fetch each group's first bounded page only as it approaches the
             // visible area. This preserves Expand All semantics without
             // materializing an entire large provider catalogue at once.
-            for (const group of this.boundedGroups) {
-                const groupName = group.name;
+            for (const groupName of this.boundedGroupNames()) {
                 this.collapsedGroups.delete(groupName);
                 this._userExpandedGroups.add(groupName);
             }
@@ -183,9 +189,9 @@ class ChannelList {
      */
     collapseAll() {
         if (this.boundedMode) {
-            for (const group of this.boundedGroups) {
-                this.collapsedGroups.add(group.name);
-                this._userExpandedGroups.delete(group.name);
+            for (const groupName of this.boundedGroupNames()) {
+                this.collapsedGroups.add(groupName);
+                this._userExpandedGroups.delete(groupName);
             }
             this.saveCollapsedState();
             this.renderBounded();
@@ -210,8 +216,9 @@ class ChannelList {
      */
     toggleAllGroups() {
         if (this.boundedMode) {
-            const allCollapsed = this.boundedGroups.length > 0
-                && this.boundedGroups.every(group => this.collapsedGroups.has(group.name));
+            const groupNames = this.boundedGroupNames();
+            const allCollapsed = groupNames.length > 0
+                && groupNames.every(name => this.collapsedGroups.has(name));
             if (allCollapsed) {
                 this.expandAll();
             } else {
@@ -2169,9 +2176,10 @@ class ChannelList {
         const query = this.searchInput.value.trim();
         if (this.toggleGroupsBtn) {
             this.toggleGroupsBtn.classList.toggle('hidden', this.isFlatMode());
-            const hasGroups = this.boundedGroups.length > 0;
+            const groupNames = this.boundedGroupNames();
+            const hasGroups = groupNames.length > 0;
             const allCollapsed = hasGroups
-                && this.boundedGroups.every(group => this.collapsedGroups.has(group.name));
+                && groupNames.every(name => this.collapsedGroups.has(name));
             this.toggleGroupsBtn.disabled = !hasGroups || Boolean(query);
             this.toggleGroupsBtn.innerHTML = allCollapsed ? Icons.expandAll : Icons.collapseAll;
             this.toggleGroupsBtn.title = query
@@ -2229,7 +2237,7 @@ class ChannelList {
             const state = isSearch
                 ? this.boundedSearchGroupPages.get(groupName)
                 : this.boundedGroupPages.get(groupName);
-            const collapsed = !isFavorites && this.collapsedGroups.has(groupName);
+            const collapsed = this.collapsedGroups.has(groupName);
             const channels = group.channels || state?.channels || [];
             this.groupedChannels[groupName] = channels;
             if (!collapsed) {
@@ -2260,10 +2268,9 @@ class ChannelList {
 
             const header = groupEl.querySelector('.group-header');
             header.addEventListener('click', async () => {
-                if (isFavorites) return;
                 const anchor = this._captureBoundedScrollAnchor(header);
                 this.toggleGroup(groupName);
-                if (collapsed && !state?.channels?.length) {
+                if (collapsed && !isFavorites && !state?.channels?.length) {
                     await this.loadBoundedGroup(groupName, { scrollAnchor: anchor });
                 } else {
                     this.renderBounded({ scrollAnchor: anchor });
@@ -2319,6 +2326,27 @@ class ChannelList {
     }
 
     /**
+     * Update existing rows after playback starts outside the sidebar. Avoid a
+     * full render so scroll position, collapsed groups and loaded pages stay put.
+     */
+    syncPlayingChannelSelection(channel) {
+        const rows = [...(this.container?.querySelectorAll('.channel-item') || [])];
+        const matches = [];
+        for (const row of rows) {
+            const selected = String(row.dataset.channelId) === String(channel.id)
+                && String(row.dataset.sourceId) === String(channel.sourceId);
+            row.classList.toggle('active', selected);
+            row.classList.toggle('nav-active', selected);
+            if (selected) matches.push(row);
+        }
+        const navigationRow = matches.find(row => row.dataset.renderId === this.currentRenderId)
+            || matches.find(row => row.dataset.renderGroup === this.currentRenderGroup)
+            || matches[0];
+        this.currentRenderId = navigationRow?.dataset.renderId || null;
+        this.currentRenderGroup = navigationRow?.dataset.renderGroup || null;
+    }
+
+    /**
      * Resolve and play a channel record that may come from outside the full
      * Live TV catalogue, such as the targeted favorites endpoint on Home.
      */
@@ -2326,6 +2354,7 @@ class ChannelList {
         if (!channel) return;
 
         this.currentChannel = channel;
+        this.syncPlayingChannelSelection(channel);
         window.app?.rememberLastLiveChannel(channel);
 
         // Get stream URL
