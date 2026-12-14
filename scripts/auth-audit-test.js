@@ -799,6 +799,7 @@ async function loadBrowserPlayer(baseUrl, jar) {
     vm.runInNewContext(source, context, { filename: 'VideoPlayer.js' });
     // Only the settings methods are exercised; the constructor needs a page.
     const player = Object.create(context.VideoPlayer.prototype);
+    player.app = { currentUser: { id: 'synthetic-admin', role: 'admin' } };
     await player.loadSettingsFromServer();
     return player;
 }
