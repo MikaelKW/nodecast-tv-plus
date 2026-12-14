@@ -8,8 +8,13 @@ for (const base of ['', '/nodecast']) {
         const calls = [];
         const errors = [];
         page.on('pageerror', error => errors.push(error.message));
-        const index = fs.readFileSync(path.join(publicRoot, 'index.html'), 'utf8')
-            .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
+        // Keep the real page's markup, but load application scripts explicitly
+        // below. Parsing the trusted fixture avoids filtering HTML with a regex.
+        const index = await page.evaluate(html => {
+            const fixtureDocument = new DOMParser().parseFromString(html, 'text/html');
+            fixtureDocument.querySelectorAll('script').forEach(script => script.remove());
+            return '<!doctype html>' + fixtureDocument.documentElement.outerHTML;
+        }, fs.readFileSync(path.join(publicRoot, 'index.html'), 'utf8'));
         await page.route('**/*', route => {
             const url = new URL(route.request().url());
             if (url.pathname === `${base}/js/basePath.js`) {
@@ -28,6 +33,7 @@ for (const base of ['', '/nodecast']) {
         });
         async function signIn(role, id) {
             await page.goto(`https://viewer.test${base}/role-harness`);
+            await expect(page.locator('script')).toHaveCount(0);
             for (const file of ['basePath.js', 'icons.js', 'api.js', 'components/VideoPlayer.js', 'components/SourceManager.js']) {
                 if (file === 'basePath.js') await page.addScriptTag({ url: `https://viewer.test${base}/js/${file}` });
                 else await page.addScriptTag({ content: fs.readFileSync(path.join(publicRoot, 'js', file), 'utf8') });
@@ -61,6 +67,7 @@ for (const base of ['', '/nodecast']) {
         // The first account's saved value must not leak to the second account.
         expect(await page.evaluate(() => JSON.parse(localStorage.getItem('nodecast_tv_player_volume:a')).lastVolume)).toBe(34);
         await page.goto(`https://viewer.test${base}/role-harness`);
+        await expect(page.locator('script')).toHaveCount(0);
         for (const file of ['basePath.js', 'icons.js', 'api.js', 'components/VideoPlayer.js']) {
             if (file === 'basePath.js') await page.addScriptTag({ url: `https://viewer.test${base}/js/${file}` });
             else await page.addScriptTag({ content: fs.readFileSync(path.join(publicRoot, 'js', file), 'utf8') });
