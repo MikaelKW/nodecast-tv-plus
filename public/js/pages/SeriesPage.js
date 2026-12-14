@@ -304,7 +304,7 @@ class SeriesPage {
             card.dataset.seriesId = series.series_id;
             card.dataset.sourceId = series.sourceId;
 
-            const poster = series.cover || 'img/placeholder.png';
+            const poster = NodeCastUrl.image(series.cover);
             const year = series.year || series.releaseDate?.substring(0, 4) || '';
             const rating = series.rating ? `${Icons.star} ${series.rating}` : '';
 
@@ -374,7 +374,7 @@ class SeriesPage {
         this.detailsPanel.scrollTop = 0;
 
         // Set header info
-        this.detailsPoster.src = series.cover || 'img/placeholder.png';
+        this.detailsPoster.src = NodeCastUrl.image(series.cover);
         this.detailsTitle.textContent = series.name;
         this.detailsPlot.textContent = series.plot || '';
 

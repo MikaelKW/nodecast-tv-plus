@@ -25,6 +25,16 @@
         return new URL(resolve(value), window.location.origin).href;
     }
 
+    // External artwork is fetched by the application, not by the browser
+    // directly. The existing image endpoint retains its authorization rules.
+    function image(value, fallback = 'img/placeholder.png') {
+        const target = typeof value === 'string' && value ? value : fallback;
+        if (/^https?:\/\//i.test(target)) {
+            return resolve(`/api/proxy/image?url=${encodeURIComponent(target)}`);
+        }
+        return target;
+    }
+
     function isApi(value) {
         if (typeof value !== 'string' || !value) return false;
         try {
@@ -73,6 +83,7 @@
         basePath,
         resolve,
         absolute,
+        image,
         isApi,
         remux,
         prefersHlsRemuxFallback

@@ -235,7 +235,7 @@ class HomePage {
 
     createChannelTile(channel) {
         const logo = channel.tvgLogo || 'img/placeholder.png';
-        const logoUrl = logo.startsWith('http') ? NodeCastUrl.resolve(`/api/proxy/image?url=${encodeURIComponent(logo)}`) : logo;
+        const logoUrl = NodeCastUrl.image(logo);
         const name = channel.name || 'Unknown';
 
         return `
@@ -386,7 +386,7 @@ class HomePage {
 
         // Proxy the poster if it's an external URL
         const poster = data.poster || 'img/poster-placeholder.jpg';
-        const posterUrl = poster.startsWith('http') ? NodeCastUrl.resolve(`/api/proxy/image?url=${encodeURIComponent(poster)}`) : poster;
+        const posterUrl = NodeCastUrl.image(poster, 'img/poster-placeholder.jpg');
 
         return `
             <div class="dashboard-card" data-id="${item_id}" data-type="${type}" data-history-index="${index}">
@@ -411,7 +411,7 @@ class HomePage {
         const { data, item_id } = item;
         const type = item.type || item.item_type;
         const poster = item.stream_icon || data.poster || 'img/poster-placeholder.jpg';
-        const posterUrl = poster.startsWith('http') ? NodeCastUrl.resolve(`/api/proxy/image?url=${encodeURIComponent(poster)}`) : poster;
+        const posterUrl = NodeCastUrl.image(poster, 'img/poster-placeholder.jpg');
 
         return `
             <div class="dashboard-card" data-id="${item_id}" data-type="${type}">
