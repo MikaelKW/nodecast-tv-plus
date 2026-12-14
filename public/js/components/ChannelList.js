@@ -2326,6 +2326,27 @@ class ChannelList {
     }
 
     /**
+     * Update existing rows after playback starts outside the sidebar. Avoid a
+     * full render so scroll position, collapsed groups and loaded pages stay put.
+     */
+    syncPlayingChannelSelection(channel) {
+        const rows = [...(this.container?.querySelectorAll('.channel-item') || [])];
+        const matches = [];
+        for (const row of rows) {
+            const selected = String(row.dataset.channelId) === String(channel.id)
+                && String(row.dataset.sourceId) === String(channel.sourceId);
+            row.classList.toggle('active', selected);
+            row.classList.toggle('nav-active', selected);
+            if (selected) matches.push(row);
+        }
+        const navigationRow = matches.find(row => row.dataset.renderId === this.currentRenderId)
+            || matches.find(row => row.dataset.renderGroup === this.currentRenderGroup)
+            || matches[0];
+        this.currentRenderId = navigationRow?.dataset.renderId || null;
+        this.currentRenderGroup = navigationRow?.dataset.renderGroup || null;
+    }
+
+    /**
      * Resolve and play a channel record that may come from outside the full
      * Live TV catalogue, such as the targeted favorites endpoint on Home.
      */
@@ -2333,6 +2354,7 @@ class ChannelList {
         if (!channel) return;
 
         this.currentChannel = channel;
+        this.syncPlayingChannelSelection(channel);
         window.app?.rememberLastLiveChannel(channel);
 
         // Get stream URL
