@@ -1106,7 +1106,7 @@ class ChannelList {
         const wasFavorite = this.visibleFavorites.has(key);
 
         // Find all buttons for this channel in the DOM (it may appear in multiple groups)
-        const btns = document.querySelectorAll(`.channel-item[data-channel-id="${channelId}"][data-source-id="${sourceId}"] .favorite-btn`);
+        const btns = document.querySelectorAll(`.channel-item[data-channel-id="${escapeSelectorValue(channelId)}"][data-source-id="${escapeSelectorValue(sourceId)}"] .favorite-btn`);
 
         try {
             // Optimistic update
@@ -1220,13 +1220,13 @@ class ChannelList {
 
         if (isAdded) {
             // Check if already in DOM (to avoid dupes)
-            const existingEl = groupChannels.querySelector(`.channel-item[data-channel-id="${channel.id}"][data-source-id="${channel.sourceId}"]`);
+            const existingEl = groupChannels.querySelector(`.channel-item[data-channel-id="${escapeSelectorValue(channel.id)}"][data-source-id="${escapeSelectorValue(channel.sourceId)}"]`);
             if (!existingEl) {
                 const newEl = this.createChannelElement(channel);
                 groupChannels.appendChild(newEl);
             }
         } else {
-            const existingEl = groupChannels.querySelector(`.channel-item[data-channel-id="${channel.id}"][data-source-id="${channel.sourceId}"]`);
+            const existingEl = groupChannels.querySelector(`.channel-item[data-channel-id="${escapeSelectorValue(channel.id)}"][data-source-id="${escapeSelectorValue(channel.sourceId)}"]`);
             if (existingEl) {
                 existingEl.remove();
             }
@@ -1311,7 +1311,7 @@ class ChannelList {
 
         // Try to find specific render instance first
         let activeItem;
-        activeItem = this.container.querySelector(`[data-render-id="${this.currentRenderId}"]`);
+        activeItem = this.container.querySelector(`[data-render-id="${escapeSelectorValue(this.currentRenderId)}"]`);
 
         // If not found in DOM, it might be in a future batch not yet rendered
         // Render batches until we find it or run out
@@ -1320,7 +1320,7 @@ class ChannelList {
             while (!activeItem && this.currentBatch * this.batchSize < this.sortedGroups.length && safety < 20) {
                 this.renderNextBatch();
                 if (this.currentRenderId) {
-                    activeItem = this.container.querySelector(`[data-render-id="${this.currentRenderId}"]`);
+                    activeItem = this.container.querySelector(`[data-render-id="${escapeSelectorValue(this.currentRenderId)}"]`);
                 }
                 safety++;
             }
@@ -1328,7 +1328,7 @@ class ChannelList {
 
         // Fallback checks if still not found
         if (!activeItem) {
-            activeItem = this.container.querySelector(`[data-channel-id="${channel.id}"]`);
+            activeItem = this.container.querySelector(`[data-channel-id="${escapeSelectorValue(channel.id)}"]`);
             // If we fell back to channel ID, update currentRenderId to match what we found
             if (activeItem && activeItem.dataset.renderId) {
                 this.currentRenderId = activeItem.dataset.renderId;
@@ -2584,7 +2584,7 @@ class ChannelList {
         }
 
         // Update DOM (All instances)
-        const btns = document.querySelectorAll(`.channel-item[data-channel-id="${channelId}"][data-source-id="${sourceId}"] .favorite-btn`);
+        const btns = document.querySelectorAll(`.channel-item[data-channel-id="${escapeSelectorValue(channelId)}"][data-source-id="${escapeSelectorValue(sourceId)}"] .favorite-btn`);
 
         btns.forEach(btn => {
             if (isFavorite) {

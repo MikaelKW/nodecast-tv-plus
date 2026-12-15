@@ -164,6 +164,39 @@ test('Live TV channel views show values as text', async ({ page }) => {
         list.showEpgInfo(value, value, value);
     }, SAMPLE);
     await expectShownAsText(page, 'Live TV');
+
+    // Selecting a channel looks it up by identifiers that can contain quotes.
+    const selected = await page.evaluate(async value => {
+        const channel = { id: value, sourceId: value, sourceType: value, streamId: value, url: value, tvgLogo: value, name: value };
+        const list = Object.create(ChannelList.prototype);
+        const container = document.createElement('div');
+        document.getElementById('views').appendChild(container);
+        Object.assign(list, { channels: [channel], container, renderedChannels: [], visibleFavorites: new Set(), liveTvSettings: { layout: 'grouped' } });
+        container.innerHTML = list._boundedChannelHtml(channel, value);
+        const item = container.querySelector('.channel-item');
+        let error = null;
+        try { await list.selectChannel({ ...item.dataset }); } catch (caught) { error = caught; }
+        return { active: item.classList.contains('active'), selectorError: error instanceof DOMException };
+    }, SAMPLE);
+    expect(selected).toEqual({ active: true, selectorError: false });
+});
+
+test('selector values match identifiers containing quotes, with or without CSS.escape', async ({ page }) => {
+    const result = await page.evaluate(value => {
+        const element = document.createElement('div');
+        element.dataset.probeId = value + '\\ \n';
+        document.getElementById('views').appendChild(element);
+        const find = () => document.querySelector(`[data-probe-id="${escapeSelectorValue(element.dataset.probeId)}"]`) === element;
+        const native = find();
+        const original = window.CSS.escape;
+        window.CSS.escape = undefined;
+        try {
+            return { native, fallback: find() };
+        } finally {
+            window.CSS.escape = original;
+        }
+    }, SAMPLE);
+    expect(result).toEqual({ native: true, fallback: true });
 });
 
 test('Source settings show source and catalogue values as text', async ({ page }) => {
