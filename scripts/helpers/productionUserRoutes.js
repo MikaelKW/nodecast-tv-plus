@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
+const fs = require('node:fs/promises');
 const net = require('node:net');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
@@ -153,4 +154,53 @@ async function testProductionUserRoutes(context, directory) {
     assert.equal(remaining.body[0].role, 'admin');
 }
 
-module.exports = { testProductionUserRoutes };
+async function testProductionFirstAdmin(context, directory) {
+    const server = await startServer(context, directory);
+    const setupRequired = () => request(server, '/api/auth/setup-required');
+    assert.deepEqual(await setupRequired(), { status: 200, body: { setupRequired: true } });
+    const candidates = Array.from({ length: 8 }, (_, index) => ({
+        username: `SetupAdmin${index}`, password: crypto.randomBytes(24).toString('hex'), jar: new CookieJar()
+    }));
+    const results = await Promise.all(candidates.map(candidate => request(server, '/api/auth/setup', 'POST',
+        candidate.jar, { username: candidate.username, password: candidate.password,
+            passwordConfirmation: candidate.password })));
+    const winners = results.map((response, index) => ({ response, candidate: candidates[index] }))
+        .filter(result => result.response.status === 201);
+    assert.equal(winners.length, 1, 'Exactly one concurrent setup request must succeed');
+    const winner = winners[0];
+    assertPublicUser(winner.response.body.user);
+    assert.equal(winner.response.body.user.role, 'admin');
+    assert.notEqual(winner.candidate.jar.header(), '', 'Successful setup signs the administrator in');
+    results.forEach((response, index) => {
+        if (response.status === 201) return;
+        assert.deepEqual(response, { status: 400, body: { error: 'Setup already completed' } });
+        assert.equal(candidates[index].jar.header(), '', 'Rejected setup must not create a session');
+    });
+    const filename = path.join(directory, 'production-data', 'db.json');
+    const persisted = JSON.parse(await fs.readFile(filename, 'utf8'));
+    assert.equal(persisted.users.length, 1);
+    assert.equal(persisted.users[0].id, winner.response.body.user.id);
+    assert.equal(persisted.users[0].username, winner.candidate.username);
+    assert.equal(persisted.users[0].role, 'admin');
+    assert.deepEqual(await setupRequired(), { status: 200, body: { setupRequired: false } });
+    const list = await request(server, '/api/auth/users', 'GET', winner.candidate.jar);
+    assert.equal(list.status, 200, 'The setup session has administrator access');
+    assert.equal(list.body.length, 1);
+    list.body.forEach(assertPublicUser);
+    await stopServer(server);
+    const restarted = await startServer(context, directory);
+    assert.deepEqual(await request(restarted, '/api/auth/setup-required'),
+        { status: 200, body: { setupRequired: false } });
+    assert.deepEqual(await request(restarted, '/api/auth/setup', 'POST', new CookieJar(),
+        { username: 'LaterSetup', password: winner.candidate.password,
+            passwordConfirmation: winner.candidate.password }),
+    { status: 400, body: { error: 'Setup already completed' } });
+    const jar = new CookieJar();
+    const login = await request(restarted, '/api/auth/login', 'POST', jar,
+        { username: winner.candidate.username, password: winner.candidate.password });
+    assert.equal(login.status, 200, 'The winning password remains usable after restarting');
+    assert.notEqual(jar.header(), '');
+    assert.equal((await request(restarted, '/api/auth/users', 'GET', jar)).body.length, 1);
+}
+
+module.exports = { testProductionFirstAdmin, testProductionUserRoutes };
