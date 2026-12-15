@@ -730,7 +730,7 @@ class EpgGuide {
         }
 
         // Update DOM (All matching buttons in EPG)
-        const rows = this.container.querySelectorAll(`.epg-channel-row[data-channel-id="${channelId}"][data-source-id="${sourceId}"]`);
+        const rows = this.container.querySelectorAll(`.epg-channel-row[data-channel-id="${escapeSelectorValue(channelId)}"][data-source-id="${escapeSelectorValue(sourceId)}"]`);
         rows.forEach(row => {
             const btn = row.querySelector('.favorite-btn');
             if (btn) {
@@ -813,7 +813,7 @@ class EpgGuide {
         }
 
         // Update DOM (All instances in EPG)
-        const rows = this.container.querySelectorAll(`.epg-channel-row[data-channel-id="${channelId}"][data-source-id="${sourceId}"]`);
+        const rows = this.container.querySelectorAll(`.epg-channel-row[data-channel-id="${escapeSelectorValue(channelId)}"][data-source-id="${escapeSelectorValue(sourceId)}"]`);
         rows.forEach(row => {
             const btn = row.querySelector('.favorite-btn');
             if (btn) {

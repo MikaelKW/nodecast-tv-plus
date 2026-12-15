@@ -19,6 +19,18 @@
         return String(value).replace(/[&<>"'`]/g, character => ENTITIES[character]);
     }
 
+    /**
+     * A value for a quoted attribute selector, such as
+     * `[data-channel-id="${escapeSelectorValue(id)}"]`. Provider identifiers
+     * and group names may contain quotes or backslashes.
+     */
+    function escapeSelectorValue(value) {
+        const text = value === null || value === undefined ? '' : String(value);
+        if (scope.CSS && typeof scope.CSS.escape === 'function') return scope.CSS.escape(text);
+        return text.replace(/[\\"]/g, '\\$&').replace(/[\r\n\f]/g, character => `\\${character.charCodeAt(0).toString(16)} `);
+    }
+
     scope.escapeHtml = escapeHtml;
-    if (typeof module !== 'undefined' && module.exports) module.exports = { escapeHtml };
+    scope.escapeSelectorValue = escapeSelectorValue;
+    if (typeof module !== 'undefined' && module.exports) module.exports = { escapeHtml, escapeSelectorValue };
 })(typeof window !== 'undefined' ? window : globalThis);
