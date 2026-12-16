@@ -1,3 +1,4 @@
+const crypto = require('node:crypto');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const passport = require('passport');
@@ -99,15 +100,24 @@ async function verifyPassword(password, hash) {
     return bcrypt.compare(password, hash);
 }
 
+function newSessionId() {
+    return crypto.randomBytes(18).toString('base64url');
+}
+
 /**
- * Generate JWT token
+ * Generate a session token for the stored account record. The token carries
+ * the account's current security epoch and a session ID, so the session ends
+ * when the epoch advances or when that ID is signed out. Pass the session ID
+ * to renew an existing session after a change made on the same device.
  */
-function generateToken(user) {
+function generateToken(user, { sessionId = newSessionId() } = {}) {
     return jwt.sign(
         {
             id: user.id,
             username: user.username,
-            role: user.role
+            role: user.role,
+            sid: sessionId,
+            authEpoch: Number(user.authEpoch) || 0
         },
         JWT_SECRET,
         { expiresIn: JWT_EXPIRY }
@@ -172,23 +182,31 @@ function configureLocalStrategy(getUserByUsername, verifyUserPassword) {
 /**
  * Configure Passport JWT Strategy for token-based authentication
  */
-function configureJwtStrategy(getUserById) {
+function configureJwtStrategy(getUserById, isSessionCurrent) {
+    if (typeof isSessionCurrent !== 'function') {
+        throw new TypeError('A session check is required.');
+    }
     const options = {
         jwtFromRequest: ExtractJwt.fromExtractors([
             ExtractJwt.fromAuthHeaderAsBearerToken(),
             extractJwtFromCookie
         ]),
-        secretOrKey: JWT_SECRET
+        secretOrKey: JWT_SECRET,
+        passReqToCallback: true
     };
 
-    passport.use(new JwtStrategy(options, async (payload, done) => {
+    passport.use(new JwtStrategy(options, async (req, payload, done) => {
         try {
             const user = await getUserById(payload.id);
 
-            if (!user) {
+            // Tokens issued before sessions carried an epoch and session ID
+            // are rejected, as are sessions that were signed out or ended by
+            // a security change.
+            if (!user || !isSessionCurrent(user, payload)) {
                 return done(null, false);
             }
 
+            req.authSession = { sid: payload.sid, authEpoch: payload.authEpoch };
             return done(null, {
                 id: user.id,
                 username: user.username,

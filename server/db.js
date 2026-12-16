@@ -582,19 +582,73 @@ function removeOrphanedRecoveryCodes(user) {
 }
 
 // Pending sign-in, re-authentication and registration challenges record this
-// value and are rejected once it changes.
+// value and are rejected once it changes. Signed-in sessions record it too, so
+// advancing it ends every session of the account.
 function advanceAuthEpoch(user) {
   user.authEpoch = (Number(user.authEpoch) || 0) + 1;
+  // Older sessions are rejected by their epoch now, so neither list is needed.
+  delete user.endedSessions;
+  delete user.renewedSessions;
 }
 
 function authEpoch(user) {
   return Number(user?.authEpoch) || 0;
 }
 
+// A signed-in session is a token carrying the account ID, a random session ID
+// and the epoch it was issued under. It stays valid only while:
+// - the account still exists,
+// - its epoch is the account's current epoch, and
+// - its session ID has not been ended by signing out on that device.
+// The device that makes a security change receives a renewed token. Its
+// previous token is accepted for a short grace period, so requests already in
+// flight from that device do not sign it out.
+const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{16,64}$/;
+// Ended session IDs are kept for longer than any token issued before the
+// sign-out can remain valid.
+const ENDED_SESSION_RETENTION_MS = 25 * 60 * 60 * 1000;
+const SESSION_RENEWAL_GRACE_MS = 30 * 1000;
+const MAX_SESSION_ENTRIES = 500;
+
+function activeSessionEntries(entries, now) {
+  if (!Array.isArray(entries)) return [];
+  return entries.filter(entry => entry && typeof entry.sid === 'string' && Number(entry.until) > now);
+}
+
+function validSessionClaims(session) {
+  return Boolean(session)
+    && typeof session.sid === 'string'
+    && SESSION_ID_PATTERN.test(session.sid)
+    && Number.isSafeInteger(session.authEpoch)
+    && session.authEpoch >= 0;
+}
+
+function isSessionCurrent(user, session, now = Date.now()) {
+  if (!user || !validSessionClaims(session)) return false;
+  if (activeSessionEntries(user.endedSessions, now).some(entry => entry.sid === session.sid)) return false;
+  if (session.authEpoch === authEpoch(user)) return true;
+  return activeSessionEntries(user.renewedSessions, now)
+    .some(entry => entry.sid === session.sid && entry.authEpoch === session.authEpoch);
+}
+
+function appendSessionEntry(entries, entry, now) {
+  const active = activeSessionEntries(entries, now);
+  active.push(entry);
+  // Entries only come from valid sessions, which are limited by sign-in
+  // allowances. The cap keeps a damaged or unusual record bounded.
+  return active.slice(-MAX_SESSION_ENTRIES);
+}
+
+function findUserIndex(db, id) {
+  const userIndex = db.users?.findIndex(u => u.id === parseInt(id));
+  if (userIndex === -1 || userIndex === undefined) throw new Error('User not found');
+  return userIndex;
+}
+
 // Re-entering the password authorizes pending steps such as adding a passkey,
 // enrolling an authenticator app or a protected change. Replacing the
 // password voids those steps, so someone who only knew the previous password
-// cannot complete them. Signed-in sessions are not affected.
+// cannot complete them. It also ends the account's signed-in sessions.
 function replacePasswordHash(user, passwordHash) {
   if (user.passwordHash === passwordHash) return;
   user.passwordHash = passwordHash;
@@ -958,6 +1012,60 @@ const users = {
     });
   },
 
+  /**
+   * End one signed-in session, as when signing out on that device. Returns
+   * false when the session had already ended or the account no longer exists.
+   */
+  async endSession(id, session, now = Date.now()) {
+    return mutateDb(db => {
+      const user = db.users?.find(u => u.id === parseInt(id));
+      if (!user || !isSessionCurrent(user, session, now)) return { changed: false, result: false };
+      user.endedSessions = appendSessionEntry(
+        user.endedSessions,
+        { sid: session.sid, until: now + ENDED_SESSION_RETENTION_MS },
+        now
+      );
+      if (Array.isArray(user.renewedSessions)) {
+        user.renewedSessions = activeSessionEntries(user.renewedSessions, now)
+          .filter(entry => entry.sid !== session.sid);
+      }
+      return { result: true };
+    });
+  },
+
+  /** End every signed-in session of the account. */
+  async endAllSessions(id) {
+    return mutateUserSecurity(id, user => {
+      advanceAuthEpoch(user);
+      return { result: toPublicUser(user) };
+    });
+  },
+
+  /**
+   * Keep the session that made a security change signed in. Its change must
+   * be the only one since the session's epoch, so a session that another
+   * change or "sign out everywhere" ended in the meantime is not renewed.
+   * Returns { renewed, user } for a session that stays signed in, or null.
+   */
+  async renewSession(id, session, now = Date.now()) {
+    return mutateDb(db => {
+      const user = db.users[findUserIndex(db, id)];
+      if (!validSessionClaims(session)) return { changed: false, result: null };
+      if (activeSessionEntries(user.endedSessions, now).some(entry => entry.sid === session.sid)) {
+        return { changed: false, result: null };
+      }
+      const current = authEpoch(user);
+      if (current === session.authEpoch) return { changed: false, result: { renewed: false, user } };
+      if (current !== session.authEpoch + 1) return { changed: false, result: null };
+      user.renewedSessions = appendSessionEntry(
+        user.renewedSessions,
+        { sid: session.sid, authEpoch: session.authEpoch, until: now + SESSION_RENEWAL_GRACE_MS },
+        now
+      );
+      return { result: { renewed: true, user } };
+    });
+  },
+
   async getByPasskeyCredentialId(credentialId) {
     if (typeof credentialId !== 'string' || !credentialId) return undefined;
     const db = await loadDb();
@@ -1077,6 +1185,7 @@ module.exports = {
   normalizeLastLiveChannel,
   userSecurity: {
     authEpoch,
+    isSessionCurrent,
     hasSecondFactor,
     hasTotpFactor,
     recoveryCodeHashes,

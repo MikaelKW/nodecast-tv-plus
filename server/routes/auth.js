@@ -6,6 +6,7 @@ const auth = require('../auth');
 const authenticationConfig = require('../config/authentication');
 const { requestBasePath, withBasePath } = require('../config/basePath');
 const twoFactorAuth = require('../services/twoFactorAuth');
+const { renewCurrentSession } = require('../services/sessionRenewal');
 const authAudit = require('../services/authAudit');
 const { normalizePreferences } = require('../../public/js/components/SubtitlePreferences');
 const {
@@ -35,6 +36,15 @@ const limitSessionStatus = rateLimit({
     })
 });
 
+const limitSessionEnding = rateLimit({
+    limit: 30,
+    windowMs: 15 * 60 * 1000,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    keyGenerator: req => String(req.user.id),
+    message: { error: 'Too many sign-out requests. Try again shortly.' }
+});
+
 function userMutationErrorStatus(error) {
     if (error?.code === 'USERNAME_EXISTS') return 409;
     if (error?.code === 'LAST_ADMIN') return 400;
@@ -61,7 +71,8 @@ auth.configureLocalStrategy(
 );
 
 auth.configureJwtStrategy(
-    async (id) => await db.users.getById(id)
+    async (id) => await db.users.getById(id),
+    (user, session) => db.userSecurity.isSessionCurrent(user, session)
 );
 
 // Configure Passport session serialization (required for OIDC)
@@ -372,16 +383,69 @@ router.post('/login', (req, res, next) => {
  * Logout (client-side handles token removal)
  * POST /api/auth/logout
  */
-router.post('/logout', (req, res) => {
+router.post('/logout', async (req, res) => {
     const signedIn = auth.getRequestTokenPayload(req);
+    let ended = false;
+    let failed = false;
     if (signedIn) {
+        // End this device's session on the server, so a copy of its token
+        // stops working too. Other devices stay signed in.
+        try {
+            ended = await db.users.endSession(signedIn.id, signedIn);
+        } catch (error) {
+            failed = true;
+            console.error('[Auth] Could not end the session on sign-out:', error.message);
+        }
+    }
+    if (ended) {
         authAudit.recordRequest(req, {
             event: 'sign_out', outcome: 'success', user: { id: signedIn.id, username: signedIn.username }
         });
     }
     auth.clearAuthCookie(req, res);
     if (req.session) delete req.session.twoFactorChallenge;
+    if (failed) return res.status(500).json({ error: 'Signed out in this browser, but the server could not end the session.' });
     res.json({ success: true, message: 'Logged out successfully' });
+});
+
+/**
+ * Sign out every other device of the current account. This device stays
+ * signed in.
+ * POST /api/auth/sessions/end-others
+ */
+router.post('/sessions/end-others', auth.requireAuth, limitSessionEnding, async (req, res) => {
+    try {
+        const user = await db.users.endAllSessions(req.user.id);
+        const currentSessionKept = await renewCurrentSession(req, res);
+        authAudit.recordRequest(req, { event: 'sessions_ended', outcome: 'success', user });
+        res.json({ success: true, currentSessionKept });
+    } catch (error) {
+        console.error('Error ending sessions:', error.message);
+        res.status(500).json({ error: 'Other devices could not be signed out.' });
+    }
+});
+
+/**
+ * Sign out every device of an account (admin only).
+ * POST /api/auth/users/:id/sessions/end
+ */
+router.post('/users/:id/sessions/end', auth.requireAuth, auth.requireAdmin, limitSessionEnding, async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0 || String(id) !== req.params.id) {
+        return res.status(400).json({ error: 'Invalid user ID' });
+    }
+    try {
+        const user = await db.users.endAllSessions(id);
+        // An administrator signing out their own account keeps this device.
+        const currentSessionKept = id === req.user.id ? await renewCurrentSession(req, res) : false;
+        authAudit.recordRequest(req, { event: 'sessions_ended', outcome: 'success', user });
+        console.info(`[Auth] Administrator ${JSON.stringify(req.user.username)} signed out every session of user ${JSON.stringify(user.username)}.`);
+        res.json({ success: true, currentSessionKept });
+    } catch (error) {
+        if (error.message === 'User not found') return res.status(404).json({ error: 'User not found' });
+        console.error('Error ending sessions:', error.message);
+        res.status(500).json({ error: 'The account could not be signed out.' });
+    }
 });
 
 /**
@@ -569,6 +633,9 @@ router.put('/users/:id', auth.requireAuth, auth.requireAdmin, async (req, res) =
         }
 
         const updatedUser = await db.users.update(id, updates);
+        // A new password ends the account's sessions. An administrator
+        // changing their own password keeps this device signed in.
+        if (updates.passwordHash && updatedUser?.id === req.user.id) await renewCurrentSession(req, res);
         res.json(updatedUser);
     } catch (err) {
         console.error('Error updating user:', err);

@@ -1020,6 +1020,8 @@ class SettingsPage {
             if (editEmail) editEmail.value = user.email || '';
             if (editRole) editRole.value = user.role;
             if (editPassword) editPassword.value = '';
+            const sessionsStatus = document.getElementById('edit-user-sessions-status');
+            if (sessionsStatus) sessionsStatus.textContent = 'Ends every session of this account, for example after a lost device. A new password also signs out every device.';
 
             // Handle SSO specific UI
             const passwordHint = document.getElementById('edit-password-hint');
@@ -1119,7 +1121,36 @@ class SettingsPage {
             }
         };
 
+        const endSessionsBtn = document.getElementById('edit-user-end-sessions');
+        if (endSessionsBtn) endSessionsBtn.onclick = () => this.endUserSessions(endSessionsBtn);
+
         this.modalHandlersSetup = true;
+    }
+
+    async endUserSessions(button) {
+        const userId = Number(document.getElementById('edit-user-id').value);
+        const user = this.users.find(u => u.id === userId);
+        if (!user) return;
+        const self = userId === this.app.currentUser?.id;
+        const message = self
+            ? `Sign out your account "${user.username}" on every other device? This browser stays signed in.`
+            : `Sign out "${user.username}" on every device? They will need to sign in again.`;
+        if (!confirm(message)) return;
+
+        const status = document.getElementById('edit-user-sessions-status');
+        button.disabled = true;
+        try {
+            await API.users.endSessions(userId);
+            if (status) {
+                status.textContent = self
+                    ? 'Every other device of this account is signed out.'
+                    : 'This account is now signed out on every device.';
+            }
+        } catch (err) {
+            if (status) status.textContent = `Could not sign out the account: ${err.message}`;
+        } finally {
+            button.disabled = false;
+        }
     }
 
 
