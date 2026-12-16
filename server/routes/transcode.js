@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { spawn } = require('child_process');
+const { spawnMediaTool } = require('../services/mediaToolNetwork');
 const path = require('path');
 const fs = require('fs').promises;
 const db = require('../db');
@@ -353,7 +353,7 @@ router.get('/', mediaProcessLimit, async (req, res) => {
 
     let ffmpeg;
     try {
-        ffmpeg = spawn(ffmpegPath, args);
+        ffmpeg = spawnMediaTool(ffmpegPath, args);
     } catch (spawnErr) {
         console.error('[Transcode] Failed to spawn FFmpeg:', spawnErr);
         return res.status(500).json({ error: 'FFmpeg spawn failed', details: spawnErr.message });
