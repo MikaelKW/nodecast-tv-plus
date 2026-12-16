@@ -318,6 +318,11 @@ server = app.listen(PORT, async () => {
     await loadPlugins().catch(err => {
         console.error('Plugin initialization failed:', err);
     });
+    // Runs before sign-in is available. If it fails, accounts with an
+    // authenticator app from NodeCast TV still require a second step.
+    await require('./services/upstreamTwoFactor').carryOverUpstreamTwoFactor().catch(error => {
+        console.error('[Security] Carrying over two-factor authentication from NodeCast TV failed:', error.code || error.message);
+    });
     applicationReady = true;
     await startupReadiness.initialize(syncService, {
         disableBackgroundJobs: process.env.NODECAST_DISABLE_BACKGROUND_JOBS === 'true'

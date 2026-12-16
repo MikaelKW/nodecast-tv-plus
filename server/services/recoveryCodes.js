@@ -1,4 +1,5 @@
 const crypto = require('node:crypto');
+const bcrypt = require('bcryptjs');
 const securityConfig = require('../config/security');
 
 const RECOVERY_CODE_COUNT = 10;
@@ -47,8 +48,24 @@ function isDigestHash(stored) {
     return typeof stored === 'string' && stored.startsWith(DIGEST_PREFIX);
 }
 
+// NodeCast TV 2.2.8 issues codes of ten hexadecimal characters
+// ("XXXXX-XXXXX") and stores them as bcrypt hashes. They are carried over
+// with the account and stay valid until used or replaced.
+const UPSTREAM_HASH_PATTERN = /^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/;
+
+function isUpstreamHash(stored) {
+    return typeof stored === 'string' && UPSTREAM_HASH_PATTERN.test(stored);
+}
+
+function normalizeUpstreamRecoveryCode(code) {
+    const raw = String(code || '').trim().toUpperCase();
+    if (!/^[A-F0-9\s-]+$/.test(raw)) return '';
+    const compact = raw.replace(/[\s-]/g, '');
+    return compact.length === 10 ? `${compact.slice(0, 5)}-${compact.slice(5)}` : '';
+}
+
 function canVerify(storedHashes) {
-    return (storedHashes || []).some(stored => isDigestHash(stored) || hasKeyedHashing());
+    return (storedHashes || []).some(stored => isDigestHash(stored) || isUpstreamHash(stored) || hasKeyedHashing());
 }
 
 function safeEqual(left, right) {
@@ -70,6 +87,21 @@ function findRecoveryCodeHash(storedHashes, code) {
     }) || null;
 }
 
+/**
+ * Like findRecoveryCodeHash, and also checks codes carried over from
+ * NodeCast TV 2.2.8.
+ */
+async function matchRecoveryCodeHash(storedHashes, code) {
+    const found = findRecoveryCodeHash(storedHashes, code);
+    if (found) return found;
+    const upstreamCode = normalizeUpstreamRecoveryCode(code);
+    if (!upstreamCode) return null;
+    for (const stored of storedHashes || []) {
+        if (isUpstreamHash(stored) && await bcrypt.compare(upstreamCode, stored)) return stored;
+    }
+    return null;
+}
+
 function generateRecoveryCodes() {
     const codes = Array.from({ length: RECOVERY_CODE_COUNT }, () => {
         const compact = crypto.randomBytes(12).toString('hex').toUpperCase();
@@ -87,6 +119,7 @@ module.exports = {
     canVerify,
     findRecoveryCodeHash,
     generateRecoveryCodes,
+    matchRecoveryCodeHash,
     hashRecoveryCode,
     normalizeRecoveryCode
 };

@@ -547,7 +547,9 @@ The client IP address follows `TRUST_PROXY`: behind a trusted reverse proxy it i
 
 Downgrading from NodeCast TV Plus back to upstream NodeCast TV after Plus has opened the data volume is not supported. Returning to upstream requires restoring the complete backup created before migration.
 
-The current release verifies upgrades from upstream NodeCast TV `v2.1.1` and internal version `2.1.4`, and from NodeCast TV Plus `v2.7.2`. Upgrades from upstream `v2.2.1` and later are outside the verified migration scope for this release. The automated release gate checks that accounts, source configuration, settings, favorites, history, hidden content, and authentication data survive the upgrade.
+The current release verifies upgrades from upstream NodeCast TV `v2.1.1`, internal version `2.1.4` and `v2.2.8`, and from NodeCast TV Plus `v2.7.2`. Other upstream versions after `v2.1.1`, including `v2.2.1`, are outside the verified migration scope for this release. The automated release gate checks that accounts, source configuration, settings, favorites, history, hidden content, and authentication data survive the upgrade.
+
+Authenticator-app two-factor authentication from upstream `v2.2.8` is carried over when NodeCast TV Plus first starts: users keep their authenticator app, and their recovery codes stay valid until used. This needs `TOTP_ENCRYPTION_KEY` in `.env` and the upstream encryption key, which is the `totp.key` file in the existing storage. When upstream used its own `TOTP_ENCRYPTION_KEY` instead, keep that same value as `TOTP_ENCRYPTION_KEY`. An account whose authenticator app cannot be carried over cannot sign in with its password alone: it signs in with one of its recovery codes, or after an administrator resets its two-factor authentication under **Settings > Users**. The server log names such accounts at each start, and each start tries again.
 
 Before migrating:
 
