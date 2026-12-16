@@ -72,9 +72,7 @@ auth.configureSessionSerialization(
 // Configure OIDC Strategy. Discovery can require a network request, so OIDC
 // routes wait for this promise before asking Passport to authenticate.
 const oidcReady = auth.configureOidcStrategy(
-    async (oidcId) => await db.users.getByOidcId(oidcId),
-    async (email) => await db.users.getByEmail(email),
-    async (userData) => await db.users.create(userData)
+    async (identity) => await db.users.resolveOidcSignIn(identity)
 );
 
 oidcReady.then(enabled => {
@@ -575,6 +573,29 @@ router.put('/users/:id', auth.requireAuth, auth.requireAdmin, async (req, res) =
     } catch (err) {
         console.error('Error updating user:', err);
         res.status(userMutationErrorStatus(err)).json({ error: err.message || 'Server error' });
+    }
+});
+
+/**
+ * Remove a user's single sign-on link (admin only). Used when the identity
+ * provider issues a new subject for the same person: the next sign-in with
+ * the account's verified email address links the account again.
+ * DELETE /api/auth/users/:id/sso-link
+ */
+router.delete('/users/:id/sso-link', auth.requireAuth, auth.requireAdmin, async (req, res) => {
+    try {
+        const userId = Number(req.params.id);
+        if (!Number.isInteger(userId)) return res.status(400).json({ error: 'Invalid user ID.' });
+
+        const outcome = await db.users.unlinkOidc(userId);
+        if (outcome.unlinked) {
+            console.info(`[Auth] Administrator ${req.user.id} removed the single sign-on link from user ${userId}.`);
+        }
+        res.json(outcome);
+    } catch (err) {
+        if (err?.message === 'User not found') return res.status(404).json({ error: 'User not found' });
+        console.error('Error removing single sign-on link:', err);
+        res.status(500).json({ error: 'Server error' });
     }
 });
 

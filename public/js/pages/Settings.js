@@ -1069,6 +1069,28 @@ class SettingsPage {
         closeBtn.onclick = closeModal;
         cancelBtn.onclick = closeModal;
 
+        const unlinkBtn = document.getElementById('edit-user-unlink-sso');
+        if (unlinkBtn) {
+            unlinkBtn.onclick = async () => {
+                const userId = Number(document.getElementById('edit-user-id').value);
+                const user = this.users.find(u => u.id === userId);
+                if (!user?.oidcId) return;
+                const reconnect = user.email
+                    ? `The next single sign-on with the verified email address ${user.email} will be connected to this account.`
+                    : 'This account has no email address, so single sign-on cannot connect to it again.';
+                if (!confirm(`Remove the single sign-on link from "${user.username}"?\n\n${reconnect}\n\nUse this only when the identity provider has issued a new identity for this person.`)) {
+                    return;
+                }
+                try {
+                    await API.users.unlinkSso(userId);
+                    closeModal();
+                    this.loadUsers();
+                } catch (err) {
+                    alert('Error removing the single sign-on link: ' + err.message);
+                }
+            };
+        }
+
         // Click outside to close
         modal.onclick = (e) => {
             if (e.target === modal) closeModal();

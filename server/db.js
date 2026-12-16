@@ -672,6 +672,7 @@ function insertUser(db, userData) {
     passwordHash: userData.passwordHash || null,
     role: userData.role || 'viewer',
     oidcId: userData.oidcId || null,
+    oidcIssuer: userData.oidcIssuer || null,
     email: userData.email || null,
     subtitlePreferences: normalizePreferences(userData.subtitlePreferences),
     liveTvPreferences: normalizeLiveTvPreferences(userData.liveTvPreferences),
@@ -712,14 +713,67 @@ const users = {
     return matches.find(u => u.username === username);
   },
 
-  async getByOidcId(oidcId) {
-    const db = await loadDb();
-    return db.users?.find(u => u.oidcId === oidcId);
+  // Finds or creates the account for a completed single sign-on. Accounts
+  // are matched by the provider's subject together with its issuer. An email
+  // address can only claim an account that has no single sign-on link, and
+  // only when the provider states that the address is verified. The lookup,
+  // the link and any new account are one queued change, so overlapping
+  // sign-ins cannot claim the same account twice.
+  async resolveOidcSignIn({ issuer, subject, email, emailVerified, username }) {
+    if (typeof issuer !== 'string' || !issuer || typeof subject !== 'string' || !subject) {
+      throw new TypeError('A single sign-on issuer and subject are required.');
+    }
+    return mutateDb(db => {
+      db.users ||= [];
+      const linked = db.users.filter(u => u.oidcId === subject);
+      const sameIssuer = linked.find(u => u.oidcIssuer === issuer);
+      if (sameIssuer) return { changed: false, result: sameIssuer };
+
+      // Links stored before the issuer was recorded adopt it on their next
+      // sign-in with the same subject.
+      const legacy = linked.find(u => !u.oidcIssuer);
+      if (legacy) {
+        legacy.oidcIssuer = issuer;
+        legacy.updatedAt = new Date().toISOString();
+        return { result: legacy };
+      }
+
+      const address = typeof email === 'string' ? email : null;
+      if (address && emailVerified === true) {
+        const unlinked = db.users.filter(u => !u.oidcId && u.email === address);
+        if (unlinked.length === 1) {
+          const [user] = unlinked;
+          user.oidcId = subject;
+          user.oidcIssuer = issuer;
+          user.updatedAt = new Date().toISOString();
+          return { result: user };
+        }
+      }
+
+      const created = insertUser(db, {
+        username,
+        role: 'viewer',
+        oidcId: subject,
+        oidcIssuer: issuer,
+        email: address
+      });
+      return { result: db.users.find(u => u.id === created.id) };
+    });
   },
 
-  async getByEmail(email) {
-    const db = await loadDb();
-    return db.users?.find(u => u.email === email);
+  // Removes an account's single sign-on link. The account and its email
+  // address are kept, so the next sign-in with that verified address links
+  // the account again.
+  async unlinkOidc(id) {
+    return mutateDb(db => {
+      const user = db.users?.find(u => u.id === parseInt(id));
+      if (!user) throw new Error('User not found');
+      if (!user.oidcId) return { changed: false, result: { unlinked: false, user: toPublicUser(user) } };
+      user.oidcId = null;
+      user.oidcIssuer = null;
+      user.updatedAt = new Date().toISOString();
+      return { result: { unlinked: true, user: toPublicUser(user) } };
+    });
   },
 
   async create(userData) {
