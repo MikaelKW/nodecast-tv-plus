@@ -24,6 +24,15 @@ function availableMethods(user) {
     return methods;
 }
 
+/** Why an account that requires a second step has no usable method. */
+function unavailableMessage(user) {
+    if (db.userSecurity.hasUpstreamTotp(user)) {
+        return 'The two-factor authentication of this account from NodeCast TV could not be carried over. '
+            + 'An administrator can reset it under Settings > Users.';
+    }
+    return 'Two-factor authentication is temporarily unavailable.';
+}
+
 function regenerateSession(req) {
     return new Promise((resolve, reject) => {
         req.session.regenerate(error => error ? reject(error) : resolve());
@@ -129,7 +138,7 @@ async function verifyCredential(user, { type = 'totp', credential, challengeId =
     if (!hasSecondFactor(user)) return false;
 
     if (type === 'recovery') {
-        const matchingHash = recoveryCodes.findRecoveryCodeHash(recoveryCodeHashes(user), credential);
+        const matchingHash = await recoveryCodes.matchRecoveryCodeHash(recoveryCodeHashes(user), credential);
         return matchingHash ? db.users.consumeRecoveryCode(user.id, matchingHash) : false;
     }
 
@@ -151,6 +160,7 @@ module.exports = {
     clearChallenge,
     getChallenge,
     settleChallengeClaim,
+    unavailableMessage,
     hasEnabledTotp,
     hasSecondFactor,
     recoveryCodesRemaining,

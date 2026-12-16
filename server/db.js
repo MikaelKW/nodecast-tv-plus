@@ -547,8 +547,23 @@ function hasTotpFactor(user) {
   return Boolean(user?.totp?.enabled && user.totp.encryptedSecret);
 }
 
+// NodeCast TV 2.2.8 stores an authenticator app directly on the account
+// (totpEnabled, totpSecret, totpLastStep, totpPendingSecret) and its recovery
+// codes as a plain list in recoveryCodes. Startup carries such a record over
+// to this format. Until then it still counts as a second factor, so the
+// password alone never completes sign-in.
+const UPSTREAM_TOTP_FIELDS = ['totpEnabled', 'totpSecret', 'totpLastStep', 'totpPendingSecret'];
+
+function hasUpstreamTotp(user) {
+  return user?.totpEnabled === true && !hasTotpFactor(user);
+}
+
+function removeUpstreamTotp(user) {
+  for (const field of UPSTREAM_TOTP_FIELDS) delete user[field];
+}
+
 function hasSecondFactor(user) {
-  return hasTotpFactor(user) || userPasskeys(user).length > 0;
+  return hasTotpFactor(user) || userPasskeys(user).length > 0 || hasUpstreamTotp(user);
 }
 
 // Recovery codes were originally stored inside the TOTP record. They are now
@@ -556,11 +571,18 @@ function hasSecondFactor(user) {
 // on the next security change, so upgrading needs no manual migration.
 function recoveryCodeHashes(user) {
   if (Array.isArray(user?.recoveryCodes?.hashes)) return user.recoveryCodes.hashes;
+  if (Array.isArray(user?.recoveryCodes)) return user.recoveryCodes.filter(hash => typeof hash === 'string' && hash);
   if (Array.isArray(user?.totp?.recoveryCodeHashes)) return user.totp.recoveryCodeHashes;
   return [];
 }
 
 function migrateLegacyRecoveryCodes(user) {
+  if (Array.isArray(user.recoveryCodes)) {
+    // NodeCast TV 2.2.8 marks a used code by replacing it with null.
+    const hashes = user.recoveryCodes.filter(hash => typeof hash === 'string' && hash);
+    if (hashes.length) user.recoveryCodes = { hashes, createdAt: new Date().toISOString() };
+    else delete user.recoveryCodes;
+  }
   if (!user.totp || !Object.hasOwn(user.totp, 'recoveryCodeHashes')) return;
   if (!Array.isArray(user.recoveryCodes?.hashes)) {
     user.recoveryCodes = {
@@ -939,6 +961,8 @@ const users = {
         lastUsedStep
       };
       delete user.totpPending;
+      // A new authenticator app replaces one that could not be carried over.
+      removeUpstreamTotp(user);
       const recoveryCodesIssued = setRecoveryCodesIfMissing(user, recoveryCodeHashes);
       advanceAuthEpoch(user);
       return { result: { recoveryCodesIssued } };
@@ -985,9 +1009,10 @@ const users = {
   async disableTotp(id, { expectedAuthEpoch } = {}) {
     return mutateUserSecurity(id, user => {
       requireVerifiedAuthEpoch(user, expectedAuthEpoch);
-      if (!user.totp && !user.totpPending) return { changed: false, result: false };
+      if (!user.totp && !user.totpPending && !hasUpstreamTotp(user)) return { changed: false, result: false };
       delete user.totp;
       delete user.totpPending;
+      removeUpstreamTotp(user);
       removeOrphanedRecoveryCodes(user);
       advanceAuthEpoch(user);
       return { result: { secondFactorEnabled: hasSecondFactor(user) } };
@@ -1007,6 +1032,7 @@ const users = {
       delete user.totpPending;
       delete user.passkeys;
       delete user.recoveryCodes;
+      removeUpstreamTotp(user);
       advanceAuthEpoch(user);
       return { result: true };
     });
@@ -1063,6 +1089,52 @@ const users = {
         now
       );
       return { result: { renewed: true, user } };
+    });
+  },
+
+  /**
+   * Carry over authenticator apps stored by NodeCast TV 2.2.8, and move its
+   * recovery code lists to this format. `convert` receives each account with
+   * such an authenticator app and returns { encryptedSecret } or { reason }.
+   * A record that cannot be carried over stays in place: the account keeps
+   * requiring a second step, and the next start tries again.
+   */
+  async carryOverUpstreamTotp(convert) {
+    const needsWork = user => hasUpstreamTotp(user) || Array.isArray(user.recoveryCodes);
+    const current = await loadDb();
+    if (!(current.users || []).some(needsWork)) return [];
+
+    return mutateDb(db => {
+      const outcomes = [];
+      const now = new Date().toISOString();
+      for (const user of db.users || []) {
+        if (!needsWork(user)) continue;
+        migrateLegacyRecoveryCodes(user);
+        if (hasUpstreamTotp(user)) {
+          const converted = convert(user) || {};
+          if (converted.encryptedSecret) {
+            user.totp = {
+              enabled: true,
+              encryptedSecret: converted.encryptedSecret,
+              enabledAt: now,
+              // Codes already used before the update stay used.
+              lastUsedStep: Number.isSafeInteger(user.totpLastStep) ? user.totpLastStep : null
+            };
+            removeUpstreamTotp(user);
+            outcomes.push({ id: user.id, username: user.username, carriedOver: true });
+          } else {
+            outcomes.push({
+              id: user.id,
+              username: user.username,
+              carriedOver: false,
+              reason: converted.reason || 'invalid_record'
+            });
+          }
+        }
+        removeOrphanedRecoveryCodes(user);
+        user.updatedAt = now;
+      }
+      return { result: outcomes };
     });
   },
 
@@ -1169,6 +1241,7 @@ const users = {
 };
 
 module.exports = {
+  dataDir,
   loadDb,
   checkHealth,
   mutateDb,
@@ -1188,6 +1261,7 @@ module.exports = {
     isSessionCurrent,
     hasSecondFactor,
     hasTotpFactor,
+    hasUpstreamTotp,
     recoveryCodeHashes,
     replacePasswordHash,
     userPasskeys
