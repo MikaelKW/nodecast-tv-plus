@@ -428,12 +428,11 @@ async function runBaseline(baseline) {
         await waitForApplicationReady(plusUrl, 45000);
         console.log(`Plus ${expectedCandidateVersion} is ready; verifying migrated records...`);
 
-        const inheritedMe = await request(plusUrl, '/api/auth/me', baselineAuth);
-        assert.equal(inheritedMe.payload.username, username);
-        if (baseline.kind === 'upstream') {
-            assert.match(inheritedMe.headers.get('set-cookie') || '', /nodecast_auth_[a-f0-9]{12}=/,
-                'A valid legacy bearer token must migrate to an authentication cookie.');
-        }
+        // Sessions from earlier releases cannot be ended on the server, so the
+        // update ends them and every account signs in once.
+        await assert.rejects(request(plusUrl, '/api/auth/me', baselineAuth),
+            /GET \/api\/auth\/me failed: (HTTP 401|Unauthorized)/,
+            'A session from an earlier release must sign in again after the update.');
 
         const login = await request(plusUrl, '/api/auth/login', {
             method: 'POST',
