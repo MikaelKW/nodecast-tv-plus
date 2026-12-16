@@ -12,7 +12,7 @@ const { randomUUID } = require('node:crypto');
  * the authentication result. Attempted usernames may contain mistaken input.
  */
 
-const EVENTS = Object.freeze(['sign_in', 'sign_out', 'setup', 'failure_summary', 'activity_summary']);
+const EVENTS = Object.freeze(['sign_in', 'sign_out', 'sessions_ended', 'setup', 'failure_summary', 'activity_summary']);
 
 const OUTCOMES = Object.freeze(['success', 'failure', 'mfa_required', 'summary']);
 

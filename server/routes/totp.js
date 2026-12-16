@@ -6,6 +6,7 @@ const totpService = require('../services/totpService');
 const recoveryCodes = require('../services/recoveryCodes');
 const passkeyService = require('../services/passkeyService');
 const twoFactorAuth = require('../services/twoFactorAuth');
+const { renewCurrentSession } = require('../services/sessionRenewal');
 const {
     passwordIdentityLimiter,
     passwordIpLimiter,
@@ -290,6 +291,8 @@ router.post('/confirm', limitSecurityRequests, auth.requireAuth, async (req, res
         );
         if (!activated) return res.status(409).json({ error: 'The enrollment changed or expired. Start again.' });
         twoFactorLimiter.reset(key);
+        // Enabling a second factor signs out the account's other devices.
+        await renewCurrentSession(req, res);
         res.json({ recoveryCodes: activated.recoveryCodesIssued ? recovery.codes : [] });
     } catch (error) {
         respondError(res, error, 'Could not enable two-factor authentication.');
@@ -307,6 +310,7 @@ router.post('/recovery-codes', limitSecurityRequests, auth.requireAuth, async (r
         if (!await db.users.replaceRecoveryCodes(user.id, recovery.hashes, { expectedAuthEpoch: verifiedAuthEpoch })) {
             return res.status(409).json({ error: 'Two-factor authentication changed. Reload and try again.' });
         }
+        await renewCurrentSession(req, res);
         res.json({ recoveryCodes: recovery.codes });
     } catch (error) {
         respondError(res, error, 'Could not regenerate recovery codes.');
@@ -321,6 +325,7 @@ router.post('/disable', limitSecurityRequests, auth.requireAuth, async (req, res
         if (!await verifyPasswordReauthentication(req, res, user)) return;
         if (!await verifyExistingFactor(req, res, user)) return;
         const result = await db.users.disableTotp(user.id, { expectedAuthEpoch: verifiedAuthEpoch });
+        await renewCurrentSession(req, res);
         res.json({ success: true, secondFactorEnabled: Boolean(result?.secondFactorEnabled) });
     } catch (error) {
         respondError(res, error, 'Could not disable two-factor authentication.');
