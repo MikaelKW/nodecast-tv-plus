@@ -234,6 +234,8 @@ Add optional values on new lines in `.env`, then apply them with:
 docker compose up -d
 ```
 
+Provider requests follow one address policy, including redirects and HLS playlist entries such as variants, segments and keys: public addresses are allowed, while private LAN and loopback addresses are reached only when they belong to a configured source. This applies equally to FFmpeg and FFprobe, which reach the network through an internal checkpoint on the loopback interface. Proxy settings such as `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` in the container environment do not apply to them.
+
 Each installation stores a stable identifier in `/app/data`. This keeps separate NodeCast TV Plus containers on different ports of the same hostname signed in independently. When cloning an existing data volume, set a different stable `NODECAST_INSTANCE_ID` for each clone.
 
 <details>
