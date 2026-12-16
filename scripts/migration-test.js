@@ -2,7 +2,6 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const OTPAuth = require('otpauth');
 const { waitForApplicationReady } = require('./helpers/applicationReadiness');
 
 const projectRoot = path.join(__dirname, '..');
@@ -323,8 +322,20 @@ async function enableUpstreamTwoFactor(baseUrl, auth, suffix) {
 }
 
 function totpCode(secret, timestamp) {
-    return new OTPAuth.TOTP({ algorithm: 'SHA1', digits: 6, period: 30, secret: OTPAuth.Secret.fromBase32(secret) })
-        .generate({ timestamp });
+    // Built-in modules only: the Docker build job runs this script without installing packages.
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+    let bits = '';
+    for (const character of secret.replace(/=+$/, '').toUpperCase()) {
+        const value = alphabet.indexOf(character);
+        assert.ok(value >= 0, 'The authenticator secret must be base32.');
+        bits += value.toString(2).padStart(5, '0');
+    }
+    const key = Buffer.from((bits.match(/.{8}/g) || []).map(byte => parseInt(byte, 2)));
+    const counter = Buffer.alloc(8);
+    counter.writeBigUInt64BE(BigInt(Math.floor(timestamp / 30000)));
+    const digest = crypto.createHmac('sha1', key).update(counter).digest();
+    const offset = digest[digest.length - 1] & 0x0f;
+    return String((digest.readUInt32BE(offset) & 0x7fffffff) % 1000000).padStart(6, '0');
 }
 
 async function startTwoFactorSignIn(plusUrl, account) {
