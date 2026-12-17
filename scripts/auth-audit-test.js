@@ -8,6 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const Database = require('better-sqlite3');
+const jwt = require('jsonwebtoken');
 const OTPAuth = require('otpauth');
 const authAudit = require('../server/services/authAudit');
 
@@ -991,18 +992,21 @@ async function testForcedShutdownFinalFlush() {
             if (bytes.toString().includes('Audit shutdown test delay')) delayedPluginObserved = true;
         });
         // Sign-out is the audited route that stays reachable while the server
-        // shuts down. Setup and the sign-outs below fill the per-account activity
-        // allowance, so the sign-out during shutdown becomes a pending count.
+        // shuts down. Setup and the "sign out other devices" requests below fill
+        // the per-account activity allowance, so the sign-out during shutdown
+        // becomes a pending count. A sign-out ends the session, so it cannot be
+        // repeated with the same cookie; signing out other devices keeps this
+        // session and renews its cookie in the jar.
         const password = 'Force-stop-admin-9!';
         const jar = new CookieJar();
         assert.equal((await request(server.baseUrl, '/api/auth/setup', { method: 'POST', jar,
             body: { username: 'force-stop-admin', password, passwordConfirmation: password } })).response.status, 201);
-        const cookie = jar.header();
-        assert.ok(cookie, 'Setup signs the administrator in.');
+        assert.ok(jar.header(), 'Setup signs the administrator in.');
         for (let i = 0; i < authAudit.ACTIVITY_ACCOUNT_LIMIT - 1; i++) {
-            assert.equal((await request(server.baseUrl, '/api/auth/logout', { method: 'POST', body: {},
-                headers: { Cookie: cookie } })).response.status, 200);
+            assert.equal((await request(server.baseUrl, '/api/auth/sessions/end-others', { method: 'POST', body: {},
+                jar })).response.status, 200);
         }
+        const cookie = jar.header();
         const port = new URL(server.baseUrl).port;
         const connect = () => new Promise((resolve, reject) => {
             const socket = net.connect({ host: '127.0.0.1', port }, () => resolve(socket));
@@ -1072,10 +1076,18 @@ async function testViewerActivityRemainsBounded() {
         const login = await request(server.baseUrl, '/api/auth/login', { method: 'POST', jar: viewer,
             body: { username: 'active-viewer', password: viewerPassword } });
         assert.equal(login.payload.user.role, 'viewer');
-        const credential = viewer.header();
+        // A sign-out ends its session, so every sign-out below uses its own
+        // session. The sessions are created the way the server creates them,
+        // which avoids 810 real sign-ins and their rate limit.
+        const signedIn = jwt.decode(decodeURIComponent([...viewer.cookies]
+            .find(([name]) => name.startsWith('nodecast_auth_'))?.[1] || ''));
+        assert.ok(signedIn?.sid, 'The sign-in returns a session.');
         for (let i = 0; i < 810; i++) {
+            const session = jwt.sign({ id: signedIn.id, username: signedIn.username, role: signedIn.role,
+                sid: crypto.randomBytes(18).toString('base64url'), authEpoch: signedIn.authEpoch },
+            secrets.jwt, { expiresIn: '1h' });
             assert.equal((await request(server.baseUrl, '/api/auth/logout', { method: 'POST', body: {},
-                headers: { Cookie: credential } })).response.status, 200);
+                headers: { Authorization: `Bearer ${session}` } })).response.status, 200);
         }
         for (let i = 0; i < 8; i++) {
             assert.equal((await request(server.baseUrl, '/api/auth/login', { method: 'POST',

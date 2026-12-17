@@ -242,7 +242,7 @@ class SeriesPage {
             return;
         }
         if (this.loadError) {
-            this.container.innerHTML = `<div class="empty-state"><p>${this.loadError}</p></div>`;
+            this.container.innerHTML = `<div class="empty-state"><p>${escapeHtml(this.loadError)}</p></div>`;
             return;
         }
 
@@ -306,13 +306,13 @@ class SeriesPage {
 
             const poster = NodeCastUrl.image(series.cover);
             const year = series.year || series.releaseDate?.substring(0, 4) || '';
-            const rating = series.rating ? `${Icons.star} ${series.rating}` : '';
+            const rating = series.rating ? `${Icons.star} ${escapeHtml(series.rating)}` : '';
 
             const isFav = this.favoriteIds.has(`${series.sourceId}:${series.series_id}`);
 
             card.innerHTML = `
                 <div class="series-poster">
-                    <img src="${poster}" alt="${series.name}" 
+                    <img src="${escapeHtml(poster)}" alt="${escapeHtml(series.name)}" 
                          onerror="this.onerror=null;this.src='img/placeholder.png'" loading="lazy">
                     <div class="series-play-overlay">
                         <span class="play-icon">${Icons.play}</span>
@@ -322,9 +322,9 @@ class SeriesPage {
                     </button>
                 </div>
                 <div class="series-card-info">
-                    <div class="series-title">${series.name}</div>
+                    <div class="series-title">${escapeHtml(series.name)}</div>
                     <div class="series-meta">
-                        ${year ? `<span>${year}</span>` : ''}
+                        ${year ? `<span>${escapeHtml(year)}</span>` : ''}
                         ${rating ? `<span>${rating}</span>` : ''}
                     </div>
                 </div>
@@ -403,14 +403,14 @@ class SeriesPage {
                 <div class="season-group">
                     <div class="season-header">
                         <span class="season-expander">${Icons.chevronDown}</span>
-                        <span class="season-name">Season ${seasonNum} (${episodes.length} episodes)</span>
+                        <span class="season-name">Season ${escapeHtml(seasonNum)} (${escapeHtml(episodes.length)} episodes)</span>
                     </div>
                     <div class="episode-list">
                         ${episodes.map(ep => `
-                            <div class="episode-item" data-episode-id="${ep.id}" data-source-id="${series.sourceId}" data-container="${ep.container_extension || 'mp4'}">
-                                <span class="episode-number">E${ep.episode_num}</span>
-                                <span class="episode-title">${ep.title || `Episode ${ep.episode_num}`}</span>
-                                <span class="episode-duration">${ep.duration || ''}</span>
+                            <div class="episode-item" data-episode-id="${escapeHtml(ep.id)}" data-source-id="${escapeHtml(series.sourceId)}" data-container="${escapeHtml(ep.container_extension || 'mp4')}">
+                                <span class="episode-number">E${escapeHtml(ep.episode_num)}</span>
+                                <span class="episode-title">${escapeHtml(ep.title || `Episode ${ep.episode_num}`)}</span>
+                                <span class="episode-duration">${escapeHtml(ep.duration || '')}</span>
                             </div>
                         `).join('')}
                     </div>

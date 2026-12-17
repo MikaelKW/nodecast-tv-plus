@@ -6,9 +6,11 @@ const auth = require('../auth');
 const authenticationConfig = require('../config/authentication');
 const { requestBasePath, withBasePath } = require('../config/basePath');
 const twoFactorAuth = require('../services/twoFactorAuth');
+const { renewCurrentSession } = require('../services/sessionRenewal');
 const authAudit = require('../services/authAudit');
 const { normalizePreferences } = require('../../public/js/components/SubtitlePreferences');
 const {
+    beginAttempts,
     passwordAttemptKeys,
     passwordIdentityLimiter,
     passwordIpLimiter,
@@ -32,6 +34,15 @@ const limitSessionStatus = rateLimit({
     handler: (_req, res) => res.set('Cache-Control', 'no-store').status(429).json({
         error: 'Too many session checks. Try again shortly.'
     })
+});
+
+const limitSessionEnding = rateLimit({
+    limit: 30,
+    windowMs: 15 * 60 * 1000,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    keyGenerator: req => String(req.user.id),
+    message: { error: 'Too many sign-out requests. Try again shortly.' }
 });
 
 function userMutationErrorStatus(error) {
@@ -60,7 +71,8 @@ auth.configureLocalStrategy(
 );
 
 auth.configureJwtStrategy(
-    async (id) => await db.users.getById(id)
+    async (id) => await db.users.getById(id),
+    (user, session) => db.userSecurity.isSessionCurrent(user, session)
 );
 
 // Configure Passport session serialization (required for OIDC)
@@ -71,9 +83,7 @@ auth.configureSessionSerialization(
 // Configure OIDC Strategy. Discovery can require a network request, so OIDC
 // routes wait for this promise before asking Passport to authenticate.
 const oidcReady = auth.configureOidcStrategy(
-    async (oidcId) => await db.users.getByOidcId(oidcId),
-    async (email) => await db.users.getByEmail(email),
-    async (userData) => await db.users.create(userData)
+    async (identity) => await db.users.resolveOidcSignIn(identity)
 );
 
 oidcReady.then(enabled => {
@@ -176,7 +186,7 @@ router.get('/oidc/callback',
                     authAudit.recordRequest(req, {
                         event: 'sign_in', outcome: 'failure', method: 'sso', reason: 'mfa_unavailable', user: req.user
                     });
-                    return res.status(503).send('Two-factor authentication is temporarily unavailable.');
+                    return res.status(503).send(twoFactorAuth.unavailableMessage(req.user));
                 }
                 auth.clearAuthCookie(req, res);
                 const flowId = authAudit.createFlowId();
@@ -301,16 +311,21 @@ router.post('/login', (req, res, next) => {
     // It expires with its window and is not reset by a successful sign-in, so
     // the owner signing in does not clear failures counted from other clients.
     const { identityKey, ipKey, proxyIdentityKey } = passwordAttemptKeys(req);
-    if (rejectRateLimited(res, [
-        passwordIdentityLimiter.check(identityKey),
-        passwordIpLimiter.check(ipKey),
-        ...(proxyIdentityKey ? [passwordProxyIdentityLimiter.check(proxyIdentityKey)] : [])
-    ])) {
+    // Reserve the attempt before the asynchronous password check, so
+    // simultaneous requests cannot all pass the limit before any failure is
+    // recorded.
+    const attempt = beginAttempts([
+        [passwordIdentityLimiter, identityKey],
+        [passwordIpLimiter, ipKey],
+        ...(proxyIdentityKey ? [[passwordProxyIdentityLimiter, proxyIdentityKey]] : [])
+    ]);
+    if (rejectRateLimited(res, [attempt])) {
         audit({ outcome: 'failure', reason: 'rate_limited' });
         return;
     }
 
     auth.passport.authenticate('local', { session: false }, async (err, user, info) => {
+        attempt.finish({ failed: !err && !user });
         try {
             if (err) {
                 console.error('Login error:', err);
@@ -319,31 +334,34 @@ router.post('/login', (req, res, next) => {
             }
 
             if (!user) {
-                passwordIdentityLimiter.recordFailure(identityKey);
-                passwordIpLimiter.recordFailure(ipKey);
-                if (proxyIdentityKey) passwordProxyIdentityLimiter.recordFailure(proxyIdentityKey);
                 const reason = info?.reason
                     || (info?.message === 'Missing credentials' ? 'missing_credentials' : null);
                 audit({ outcome: 'failure', reason, user: info?.user || null });
                 return res.status(401).json({ error: info?.message || 'Invalid credentials' });
             }
 
-            passwordIdentityLimiter.reset(identityKey);
-            passwordIpLimiter.reset(ipKey);
-
             // Any enrolled second factor, TOTP or passkey, makes password
-            // sign-in a two-step process.
+            // sign-in a two-step process. A correct password alone does not
+            // complete sign-in, so earlier password failures are cleared only
+            // once the second step succeeds.
             if (twoFactorAuth.hasSecondFactor(user)) {
                 if (twoFactorAuth.availableMethods(user).length === 0) {
                     audit({ outcome: 'failure', reason: 'mfa_unavailable', user });
-                    return res.status(503).json({ error: 'Two-factor authentication is temporarily unavailable.' });
+                    return res.status(503).json({ error: twoFactorAuth.unavailableMessage(user) });
                 }
                 auth.clearAuthCookie(req, res);
                 const flowId = authAudit.createFlowId();
-                await twoFactorAuth.beginChallenge(req, user, { firstFactor: 'password', flowId });
+                await twoFactorAuth.beginChallenge(req, user, {
+                    firstFactor: 'password',
+                    flowId,
+                    passwordLimitKeys: { identityKey, ipKey }
+                });
                 audit({ outcome: 'mfa_required', user, flowId });
                 return res.json({ requiresTwoFactor: true, methods: twoFactorAuth.availableMethods(user) });
             }
+
+            passwordIdentityLimiter.reset(identityKey);
+            passwordIpLimiter.reset(ipKey);
 
             // Generate JWT token
             const token = auth.generateToken(user);
@@ -355,23 +373,79 @@ router.post('/login', (req, res, next) => {
             audit({ outcome: 'failure', reason: 'server_error', user });
             if (!res.headersSent) res.status(500).json({ error: 'Authentication could not be completed.' });
         }
-    })(req, res, next);
+    })(req, res, error => {
+        attempt.finish({ failed: false });
+        next(error);
+    });
 });
 
 /**
  * Logout (client-side handles token removal)
  * POST /api/auth/logout
  */
-router.post('/logout', (req, res) => {
+router.post('/logout', async (req, res) => {
     const signedIn = auth.getRequestTokenPayload(req);
+    let ended = false;
+    let failed = false;
     if (signedIn) {
+        // End this device's session on the server, so a copy of its token
+        // stops working too. Other devices stay signed in.
+        try {
+            ended = await db.users.endSession(signedIn.id, signedIn);
+        } catch (error) {
+            failed = true;
+            console.error('[Auth] Could not end the session on sign-out:', error.message);
+        }
+    }
+    if (ended) {
         authAudit.recordRequest(req, {
             event: 'sign_out', outcome: 'success', user: { id: signedIn.id, username: signedIn.username }
         });
     }
     auth.clearAuthCookie(req, res);
     if (req.session) delete req.session.twoFactorChallenge;
+    if (failed) return res.status(500).json({ error: 'Signed out in this browser, but the server could not end the session.' });
     res.json({ success: true, message: 'Logged out successfully' });
+});
+
+/**
+ * Sign out every other device of the current account. This device stays
+ * signed in.
+ * POST /api/auth/sessions/end-others
+ */
+router.post('/sessions/end-others', auth.requireAuth, limitSessionEnding, async (req, res) => {
+    try {
+        const user = await db.users.endAllSessions(req.user.id);
+        const currentSessionKept = await renewCurrentSession(req, res);
+        authAudit.recordRequest(req, { event: 'sessions_ended', outcome: 'success', user });
+        res.json({ success: true, currentSessionKept });
+    } catch (error) {
+        console.error('Error ending sessions:', error.message);
+        res.status(500).json({ error: 'Other devices could not be signed out.' });
+    }
+});
+
+/**
+ * Sign out every device of an account (admin only).
+ * POST /api/auth/users/:id/sessions/end
+ */
+router.post('/users/:id/sessions/end', auth.requireAuth, auth.requireAdmin, limitSessionEnding, async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0 || String(id) !== req.params.id) {
+        return res.status(400).json({ error: 'Invalid user ID' });
+    }
+    try {
+        const user = await db.users.endAllSessions(id);
+        // An administrator signing out their own account keeps this device.
+        const currentSessionKept = id === req.user.id ? await renewCurrentSession(req, res) : false;
+        authAudit.recordRequest(req, { event: 'sessions_ended', outcome: 'success', user });
+        console.info(`[Auth] Administrator ${JSON.stringify(req.user.username)} signed out every session of user ${JSON.stringify(user.username)}.`);
+        res.json({ success: true, currentSessionKept });
+    } catch (error) {
+        if (error.message === 'User not found') return res.status(404).json({ error: 'User not found' });
+        console.error('Error ending sessions:', error.message);
+        res.status(500).json({ error: 'The account could not be signed out.' });
+    }
 });
 
 /**
@@ -559,10 +633,36 @@ router.put('/users/:id', auth.requireAuth, auth.requireAdmin, async (req, res) =
         }
 
         const updatedUser = await db.users.update(id, updates);
+        // A new password ends the account's sessions. An administrator
+        // changing their own password keeps this device signed in.
+        if (updates.passwordHash && updatedUser?.id === req.user.id) await renewCurrentSession(req, res);
         res.json(updatedUser);
     } catch (err) {
         console.error('Error updating user:', err);
         res.status(userMutationErrorStatus(err)).json({ error: err.message || 'Server error' });
+    }
+});
+
+/**
+ * Remove a user's single sign-on link (admin only). Used when the identity
+ * provider issues a new subject for the same person: the next sign-in with
+ * the account's verified email address links the account again.
+ * DELETE /api/auth/users/:id/sso-link
+ */
+router.delete('/users/:id/sso-link', auth.requireAuth, auth.requireAdmin, async (req, res) => {
+    try {
+        const userId = Number(req.params.id);
+        if (!Number.isInteger(userId)) return res.status(400).json({ error: 'Invalid user ID.' });
+
+        const outcome = await db.users.unlinkOidc(userId);
+        if (outcome.unlinked) {
+            console.info(`[Auth] Administrator ${req.user.id} removed the single sign-on link from user ${userId}.`);
+        }
+        res.json(outcome);
+    } catch (err) {
+        if (err?.message === 'User not found') return res.status(404).json({ error: 'User not found' });
+        console.error('Error removing single sign-on link:', err);
+        res.status(500).json({ error: 'Server error' });
     }
 });
 
