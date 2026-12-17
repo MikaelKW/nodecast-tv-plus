@@ -926,6 +926,18 @@ class VideoPlayer {
     }
 
     /**
+     * Release the HLS.js instance and its audio recovery helper.
+     */
+    detachHlsPlayback() {
+        this.audioRecovery?.dispose();
+        this.audioRecovery = null;
+        if (this.hls) {
+            this.hls.destroy();
+            this.hls = null;
+        }
+    }
+
+    /**
      * Stop and cleanup current transcode session
      */
     async stopTranscodeSession() {
@@ -933,6 +945,10 @@ class VideoPlayer {
         if (this.currentSessionId) {
             const sessionId = this.currentSessionId;
             this.currentSessionId = null;
+            // The session's playlist disappears as soon as the server deletes
+            // it. Release HLS.js first so a live playlist refresh cannot reach
+            // the session while the deletion is in flight.
+            this.detachHlsPlayback();
             console.log('[Player] Stopping transcode session:', sessionId);
             try {
                 await fetch(NodeCastUrl.resolve(`/api/transcode/${sessionId}`), { method: 'DELETE' });
