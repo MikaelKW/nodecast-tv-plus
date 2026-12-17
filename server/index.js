@@ -215,6 +215,7 @@ async function shutdown(signal) {
     forceExitTimer.unref();
     startupReadiness.stop();
     releaseUpdateService.stop();
+    require('./services/mediaToolNetwork').stop().catch(() => {});
     authAudit.stopMaintenance();
     authAudit.flushPending();
     console.log(`${signal} received, shutting down...`);
@@ -317,6 +318,17 @@ server = app.listen(PORT, async () => {
     // Load plugins
     await loadPlugins().catch(err => {
         console.error('Plugin initialization failed:', err);
+    });
+    // Runs before sign-in is available. If it fails, accounts with an
+    // authenticator app from NodeCast TV still require a second step.
+    await require('./services/upstreamTwoFactor').carryOverUpstreamTwoFactor().catch(error => {
+        console.error('[Security] Carrying over two-factor authentication from NodeCast TV failed:', error.code || error.message);
+    });
+    // Media tools reach the network only through this checkpoint. Without it
+    // they are not started, so playback that needs them fails instead of
+    // bypassing the outbound network policy.
+    await require('./services/mediaToolNetwork').start().catch(error => {
+        console.error('[Security] The media tool network checkpoint could not start:', error.code || error.message);
     });
     applicationReady = true;
     await startupReadiness.initialize(syncService, {

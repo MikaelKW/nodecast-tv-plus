@@ -95,6 +95,9 @@ function initSchema() {
         CREATE INDEX IF NOT EXISTS idx_items_stream_url
             ON playlist_items(stream_url)
             WHERE stream_url IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_items_stream_icon
+            ON playlist_items(stream_icon)
+            WHERE stream_icon IS NOT NULL;
         CREATE TABLE IF NOT EXISTS schema_migrations (
             name TEXT PRIMARY KEY,
             applied_at INTEGER NOT NULL

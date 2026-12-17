@@ -14,6 +14,7 @@ const playlistOrigin = 'https://playlist.example.test';
 const legacyStreamUrl = 'https://media.example.test/live/legacy-channel.m3u8';
 const freshStreamUrl = 'https://cdn.example.test/live/fresh-channel.m3u8';
 const updatedStreamUrl = 'https://edge.example.test/live/fresh-channel.m3u8';
+const legacyIconUrl = 'https://artwork.example.test/covers/legacy%20cover.png';
 
 fs.writeFileSync(path.join(testRoot, 'db.json'), JSON.stringify({
     sources: [{
@@ -54,14 +55,15 @@ legacyDb.exec(`
 `);
 legacyDb.prepare(`
     INSERT INTO playlist_items
-        (id, source_id, item_id, type, name, category_id, stream_url, data)
-    VALUES (?, ?, ?, 'live', ?, ?, NULL, ?)
+        (id, source_id, item_id, type, name, category_id, stream_url, stream_icon, data)
+    VALUES (?, ?, ?, 'live', ?, ?, NULL, ?, ?)
 `).run(
     '1:legacy',
     1,
     'legacy',
     'Legacy cross-origin channel',
     'Test',
+    legacyIconUrl,
     JSON.stringify({ stream_url: legacyStreamUrl })
 );
 legacyDb.close();
@@ -101,6 +103,34 @@ async function run() {
             /idx_items_stream_url/,
             'Media authorization must use the indexed URL lookup for large catalogues.'
         );
+
+        const iconPlan = getDb().prepare(`
+            EXPLAIN QUERY PLAN
+            SELECT 1 FROM playlist_items WHERE stream_icon = ? LIMIT 1
+        `).all(legacyIconUrl).map(step => step.detail).join(' ');
+        assert.match(iconPlan, /SEARCH.*idx_items_stream_icon/,
+            'Opening an existing database adds the icon index and avoids a catalogue scan.');
+        assert.equal(await isConfiguredMediaUrl(legacyIconUrl), true,
+            'Existing cross-origin artwork remains authorized after the index is added.');
+        assert.equal(await isConfiguredMediaUrl('https://unconfigured.example.test/missing.png'), false);
+        assert.equal(getDb().prepare('SELECT COUNT(*) AS count FROM playlist_items').get().count, 1,
+            'Index creation preserves existing rows.');
+
+        const database = getDb();
+        const prepare = database.prepare;
+        let catalogueReads = 0;
+        database.prepare = function (sql) {
+            if (/SELECT 1\s+FROM playlist_items/.test(sql)) catalogueReads++;
+            return prepare.call(this, sql);
+        };
+        try {
+            assert.equal(await isConfiguredMediaUrl(`${playlistOrigin}/logo.png`), true);
+            assert.equal(catalogueReads, 0, 'Configured origins do not query the catalogue.');
+            assert.equal(await isConfiguredMediaUrl(legacyIconUrl), true);
+            assert.equal(catalogueReads, 2, 'Other origins still use the stored stream/icon checks.');
+        } finally {
+            database.prepare = prepare;
+        }
 
         await syncService.saveStreams(1, 'live', [{
             stream_id: 'fresh',

@@ -13,7 +13,7 @@ class AttemptLimiter {
     prune(now = Date.now()) {
         for (const [key, entry] of this.entries) {
             const recent = entry.failures.filter(timestamp => now - timestamp < this.windowMs);
-            if (recent.length === 0 && (!entry.blockedUntil || entry.blockedUntil <= now)) {
+            if (recent.length === 0 && !entry.pending && (!entry.blockedUntil || entry.blockedUntil <= now)) {
                 this.entries.delete(key);
             } else {
                 entry.failures = recent;
@@ -50,6 +50,59 @@ class AttemptLimiter {
     reset(key) {
         this.entries.delete(key);
     }
+
+    /**
+     * Reserve one attempt before an asynchronous credential check. Attempts
+     * still in progress count against the limit, so simultaneous requests
+     * cannot all pass the check before any failure is recorded. Every
+     * successful begin() must be followed by exactly one finish().
+     */
+    begin(key, now = Date.now()) {
+        const state = this.check(key, now);
+        if (!state.allowed) return state;
+        const entry = this.entries.get(key) || { failures: [], blockedUntil: 0, pending: 0 };
+        if (entry.failures.length + (entry.pending || 0) >= this.maxAttempts) {
+            return { allowed: false, retryAfterMs: IN_PROGRESS_RETRY_MS };
+        }
+        entry.pending = (entry.pending || 0) + 1;
+        this.entries.set(key, entry);
+        return { allowed: true, retryAfterMs: 0 };
+    }
+
+    finish(key, { failed }, now = Date.now()) {
+        const entry = this.entries.get(key);
+        if (entry?.pending > 0) entry.pending -= 1;
+        return failed ? this.recordFailure(key, now) : this.check(key, now);
+    }
+}
+
+// Retry hint while the remaining attempts are all in progress.
+const IN_PROGRESS_RETRY_MS = 1000;
+
+/**
+ * Reserve an attempt in several limiters at once: either every reservation
+ * is taken or none is. The returned finish() settles all of them, once.
+ */
+function beginAttempts(reservations, now = Date.now()) {
+    const started = [];
+    for (const [limiter, key] of reservations) {
+        const state = limiter.begin(key, now);
+        if (!state.allowed) {
+            for (const [startedLimiter, startedKey] of started) startedLimiter.finish(startedKey, { failed: false });
+            return { allowed: false, retryAfterMs: state.retryAfterMs, finish: () => {} };
+        }
+        started.push([limiter, key]);
+    }
+    let settled = false;
+    return {
+        allowed: true,
+        retryAfterMs: 0,
+        finish({ failed }) {
+            if (settled) return;
+            settled = true;
+            for (const [limiter, key] of started) limiter.finish(key, { failed });
+        }
+    };
 }
 
 // IPv4-mapped addresses share the IPv4 key and IPv6 groups per /56, as
@@ -86,6 +139,7 @@ function passwordAttemptKeys(req) {
 
 module.exports = {
     AttemptLimiter,
+    beginAttempts,
     signInAddressKeys,
     passwordAttemptKeys,
     passwordIdentityLimiter: new AttemptLimiter({
@@ -109,5 +163,14 @@ module.exports = {
         maxAttempts: 5,
         windowMs: 10 * 60 * 1000,
         blockMs: 10 * 60 * 1000
+    }),
+    // Caps failed second sign-in steps per account across every challenge and
+    // client address. Each password sign-in starts a new challenge, so the
+    // per-challenge limit alone does not bound guessing by someone who
+    // already knows the password.
+    secondFactorAccountLimiter: new AttemptLimiter({
+        maxAttempts: 10,
+        windowMs: 15 * 60 * 1000,
+        blockMs: 15 * 60 * 1000
     })
 };
