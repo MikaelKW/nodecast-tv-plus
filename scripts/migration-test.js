@@ -37,6 +37,13 @@ const baselines = [
         version: '2.7.2',
         image: 'ghcr.io/mikaelkw/nodecast-tv-plus:2.7.2',
         kind: 'plus'
+    },
+    {
+        version: '2.8.0',
+        // Pin the published multi-platform image index, not a mutable tag.
+        image: 'ghcr.io/mikaelkw/nodecast-tv-plus@sha256:ed38397164f37e9f27a6bda12d46fc4672d765bb98ee98ff4114363581e70419',
+        kind: 'plus',
+        waitForStartup: true
     }
 ];
 
@@ -336,6 +343,7 @@ async function runBaseline(baseline) {
             sessionSecret: baseline.kind === 'plus' ? sessionSecret : undefined
         });
         await waitForVersion(baselineUrl, baseline.version);
+        if (baseline.waitForStartup) await waitForApplicationReady(baselineUrl, 45000);
         console.log(`${baseline.kind} ${baseline.version} is ready; creating account and migration records...`);
 
         const setup = await request(baselineUrl, '/api/auth/setup', {
