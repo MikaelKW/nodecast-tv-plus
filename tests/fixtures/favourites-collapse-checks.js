@@ -12,6 +12,7 @@ for (const base of ['', '/nodecast']) {
             <button id="toggle-groups"></button><div id="channel-list"></div><div id="context-menu"></div>` }));
         async function open() {
             await page.goto(`https://favourites.test${base}/favourites-harness`);
+            await page.addScriptTag({ content: fs.readFileSync(path.join(publicRoot, 'js/htmlEscape.js'), 'utf8') });
             await page.addScriptTag({ content: fs.readFileSync(path.join(publicRoot, 'js/icons.js'), 'utf8') });
             await page.addScriptTag({ content: fs.readFileSync(path.join(publicRoot, 'js/components/ChannelList.js'), 'utf8') });
             await page.evaluate(() => {

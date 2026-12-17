@@ -386,13 +386,7 @@ class ChannelList {
     }
 
     escapeHtml(text) {
-        if (!text) return '';
-        return text
-            .replace(/&/g, "&amp;")
-            .replace(/</g, "&lt;")
-            .replace(/>/g, "&gt;")
-            .replace(/"/g, "&quot;")
-            .replace(/'/g, "&#039;");
+        return escapeHtml(text);
     }
 
     /**
@@ -595,10 +589,10 @@ class ChannelList {
 
             html += `
         <div class="channel-group">
-          <div class="group-header ${this.collapsedGroups.has(groupName) ? 'collapsed' : ''} ${isFavoritesGroup ? 'favorites-group' : ''}" data-group="${groupName}">
+          <div class="group-header ${this.collapsedGroups.has(groupName) ? 'collapsed' : ''} ${isFavoritesGroup ? 'favorites-group' : ''}" data-group="${this.escapeHtml(groupName)}">
             <span class="group-toggle">${Icons.chevronDown}</span>
-            <span class="group-name">${groupName}</span>
-            <span class="group-count">${visibleChannels.length}</span>
+            <span class="group-name">${this.escapeHtml(groupName)}</span>
+            <span class="group-count">${this.escapeHtml(visibleChannels.length)}</span>
           </div>
           <div class="group-channels">
       `;
@@ -627,14 +621,14 @@ class ChannelList {
 
                 html += `
           <div class="channel-item ${isActive ? 'active' : ''} ${isRenderActive ? 'nav-active' : ''} ${channelHidden ? 'hidden' : ''}" 
-               data-channel-id="${channel.id}"
-               data-source-id="${channel.sourceId}"
-               data-source-type="${channel.sourceType}"
-               data-stream-id="${channel.streamId || ''}"
-               data-url="${channel.url || ''}"
-               data-render-id="${renderId}"
-               data-render-group="${renderGroup}">
-            <img class="channel-logo" src="${this.getProxiedImageUrl(channel.tvgLogo)}" 
+               data-channel-id="${this.escapeHtml(channel.id)}"
+               data-source-id="${this.escapeHtml(channel.sourceId)}"
+               data-source-type="${this.escapeHtml(channel.sourceType)}"
+               data-stream-id="${this.escapeHtml(channel.streamId || '')}"
+               data-url="${this.escapeHtml(channel.url || '')}"
+               data-render-id="${this.escapeHtml(renderId)}"
+               data-render-group="${this.escapeHtml(renderGroup)}">
+            <img class="channel-logo" src="${this.escapeHtml(this.getProxiedImageUrl(channel.tvgLogo))}" 
                  alt="" onerror="this.onerror=null;this.src='img/placeholder.png'">
             <div class="channel-info">
               <div class="channel-name">${this.escapeHtml(channel.name)}</div>
@@ -740,14 +734,14 @@ class ChannelList {
 
             html += `
           <div class="channel-item ${isActive ? 'active' : ''} ${channelHidden ? 'hidden' : ''}" 
-               data-channel-id="${channel.id}"
-               data-source-id="${channel.sourceId}"
-               data-source-type="${channel.sourceType}"
-               data-stream-id="${channel.streamId || ''}"
-               data-url="${channel.url || ''}"
-               data-render-id="${renderId}"
-               data-render-group="${renderGroup}">
-            <img class="channel-logo" src="${this.getProxiedImageUrl(channel.tvgLogo)}" 
+               data-channel-id="${this.escapeHtml(channel.id)}"
+               data-source-id="${this.escapeHtml(channel.sourceId)}"
+               data-source-type="${this.escapeHtml(channel.sourceType)}"
+               data-stream-id="${this.escapeHtml(channel.streamId || '')}"
+               data-url="${this.escapeHtml(channel.url || '')}"
+               data-render-id="${this.escapeHtml(renderId)}"
+               data-render-group="${this.escapeHtml(renderGroup)}">
+            <img class="channel-logo" src="${this.escapeHtml(this.getProxiedImageUrl(channel.tvgLogo))}" 
                  alt="" onerror="this.onerror=null;this.src='img/placeholder.png'">
             <div class="channel-info">
               <div class="channel-name">${this.escapeHtml(channel.name)}</div>
@@ -1112,7 +1106,7 @@ class ChannelList {
         const wasFavorite = this.visibleFavorites.has(key);
 
         // Find all buttons for this channel in the DOM (it may appear in multiple groups)
-        const btns = document.querySelectorAll(`.channel-item[data-channel-id="${channelId}"][data-source-id="${sourceId}"] .favorite-btn`);
+        const btns = document.querySelectorAll(`.channel-item[data-channel-id="${escapeSelectorValue(channelId)}"][data-source-id="${escapeSelectorValue(sourceId)}"] .favorite-btn`);
 
         try {
             // Optimistic update
@@ -1226,13 +1220,13 @@ class ChannelList {
 
         if (isAdded) {
             // Check if already in DOM (to avoid dupes)
-            const existingEl = groupChannels.querySelector(`.channel-item[data-channel-id="${channel.id}"][data-source-id="${channel.sourceId}"]`);
+            const existingEl = groupChannels.querySelector(`.channel-item[data-channel-id="${escapeSelectorValue(channel.id)}"][data-source-id="${escapeSelectorValue(channel.sourceId)}"]`);
             if (!existingEl) {
                 const newEl = this.createChannelElement(channel);
                 groupChannels.appendChild(newEl);
             }
         } else {
-            const existingEl = groupChannels.querySelector(`.channel-item[data-channel-id="${channel.id}"][data-source-id="${channel.sourceId}"]`);
+            const existingEl = groupChannels.querySelector(`.channel-item[data-channel-id="${escapeSelectorValue(channel.id)}"][data-source-id="${escapeSelectorValue(channel.sourceId)}"]`);
             if (existingEl) {
                 existingEl.remove();
             }
@@ -1265,11 +1259,11 @@ class ChannelList {
         div.dataset.url = channel.url || '';
 
         div.innerHTML = `
-            <img class="channel-logo" src="${this.getProxiedImageUrl(channel.tvgLogo)}" 
+            <img class="channel-logo" src="${this.escapeHtml(this.getProxiedImageUrl(channel.tvgLogo))}" 
                  alt="" onerror="this.onerror=null;this.src='img/placeholder.png'">
             <div class="channel-info">
               <div class="channel-name">${this.escapeHtml(channel.name)}</div>
-              <div class="channel-program">${this.getProgramInfo(channel) || ''}</div>
+              <div class="channel-program">${this.escapeHtml(this.getProgramInfo(channel) || '')}</div>
             </div>
             <button class="favorite-btn active" title="Remove from Favorites">
               ❤️
@@ -1317,7 +1311,7 @@ class ChannelList {
 
         // Try to find specific render instance first
         let activeItem;
-        activeItem = this.container.querySelector(`[data-render-id="${this.currentRenderId}"]`);
+        activeItem = this.container.querySelector(`[data-render-id="${escapeSelectorValue(this.currentRenderId)}"]`);
 
         // If not found in DOM, it might be in a future batch not yet rendered
         // Render batches until we find it or run out
@@ -1326,7 +1320,7 @@ class ChannelList {
             while (!activeItem && this.currentBatch * this.batchSize < this.sortedGroups.length && safety < 20) {
                 this.renderNextBatch();
                 if (this.currentRenderId) {
-                    activeItem = this.container.querySelector(`[data-render-id="${this.currentRenderId}"]`);
+                    activeItem = this.container.querySelector(`[data-render-id="${escapeSelectorValue(this.currentRenderId)}"]`);
                 }
                 safety++;
             }
@@ -1334,7 +1328,7 @@ class ChannelList {
 
         // Fallback checks if still not found
         if (!activeItem) {
-            activeItem = this.container.querySelector(`[data-channel-id="${channel.id}"]`);
+            activeItem = this.container.querySelector(`[data-channel-id="${escapeSelectorValue(channel.id)}"]`);
             // If we fell back to channel ID, update currentRenderId to match what we found
             if (activeItem && activeItem.dataset.renderId) {
                 this.currentRenderId = activeItem.dataset.renderId;
@@ -2256,7 +2250,7 @@ class ChannelList {
               <div class="group-header ${collapsed ? 'collapsed' : ''} ${isFavorites ? 'favorites-group' : ''}" data-group="${this.escapeHtml(groupName)}">
                 <span class="group-toggle">${Icons.chevronDown}</span>
                 <span class="group-name">${this.escapeHtml(groupName)}</span>
-                <span class="group-count">${group.count}</span>
+                <span class="group-count">${this.escapeHtml(group.count)}</span>
               </div>
               <div class="group-channels">
                 ${collapsed ? '' : channels.map(channel => this._boundedChannelHtml(channel, groupName)).join('')}
@@ -2518,7 +2512,7 @@ class ChannelList {
                     const endTime = new Date(currentProgram.end).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
                     programsHtml += `
                         <div class="epg-program current">
-                            <div class="epg-program-time">${startTime} - ${endTime}</div>
+                            <div class="epg-program-time">${this.escapeHtml(startTime)} - ${this.escapeHtml(endTime)}</div>
                             <div class="epg-program-title">▶ ${this.escapeHtml(currentProgram.title)}</div>
                             ${currentProgram.description ? `<div class="epg-program-desc">${this.escapeHtml(currentProgram.description)}</div>` : ''}
                         </div>
@@ -2536,7 +2530,7 @@ class ChannelList {
                     const endTime = new Date(prog.end).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
                     programsHtml += `
                         <div class="epg-program">
-                            <div class="epg-program-time">${startTime} - ${endTime}</div>
+                            <div class="epg-program-time">${this.escapeHtml(startTime)} - ${this.escapeHtml(endTime)}</div>
                             <div class="epg-program-title">${this.escapeHtml(prog.title)}</div>
                         </div>
                     `;
@@ -2549,11 +2543,11 @@ class ChannelList {
         modalBody.innerHTML = `
             <div class="epg-info-modal">
                 <div class="channel-details">
-                    <img class="channel-logo" src="${this.getProxiedImageUrl(channel.tvgLogo)}" 
+                    <img class="channel-logo" src="${this.escapeHtml(this.getProxiedImageUrl(channel.tvgLogo))}" 
                          onerror="this.onerror=null;this.src='img/placeholder.png'" />
                     <div class="channel-meta">
                         <p><strong>Group:</strong> ${this.escapeHtml(channel.groupTitle || 'Uncategorized')}</p>
-                        <p><strong>Source:</strong> ${channel.sourceType}</p>
+                        <p><strong>Source:</strong> ${this.escapeHtml(channel.sourceType)}</p>
                         ${channel.tvgId ? `<p><strong>TVG ID:</strong> ${this.escapeHtml(channel.tvgId)}</p>` : ''}
                     </div>
                 </div>
@@ -2590,7 +2584,7 @@ class ChannelList {
         }
 
         // Update DOM (All instances)
-        const btns = document.querySelectorAll(`.channel-item[data-channel-id="${channelId}"][data-source-id="${sourceId}"] .favorite-btn`);
+        const btns = document.querySelectorAll(`.channel-item[data-channel-id="${escapeSelectorValue(channelId)}"][data-source-id="${escapeSelectorValue(sourceId)}"] .favorite-btn`);
 
         btns.forEach(btn => {
             if (isFavorite) {

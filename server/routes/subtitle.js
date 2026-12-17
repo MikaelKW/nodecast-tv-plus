@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { spawn } = require('child_process');
+const { spawnMediaTool } = require('../services/mediaToolNetwork');
 const auth = require('../auth');
 const db = require('../db');
 const { authorizeMediaUrl } = require('../services/mediaAccess');
@@ -58,7 +58,7 @@ router.get('/', mediaProcessLimit, async (req, res) => {
         windowDuration
     });
 
-    const ffmpeg = spawn(ffmpegPath, args);
+    const ffmpeg = spawnMediaTool(ffmpegPath, args);
 
     res.setHeader('Content-Type', 'text/vtt');
     res.setHeader('Access-Control-Allow-Origin', '*');

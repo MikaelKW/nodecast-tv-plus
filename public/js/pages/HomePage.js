@@ -239,11 +239,11 @@ class HomePage {
         const name = channel.name || 'Unknown';
 
         return `
-            <div class="channel-tile" data-channel-id="${channel.id}" data-source-id="${channel.sourceId}">
+            <div class="channel-tile" data-channel-id="${escapeHtml(channel.id)}" data-source-id="${escapeHtml(channel.sourceId)}">
                 <div class="tile-logo">
-                    <img src="${logoUrl}" alt="${name}" loading="lazy" onerror="this.onerror=null;this.src='img/placeholder.png'">
+                    <img src="${escapeHtml(logoUrl)}" alt="${escapeHtml(name)}" loading="lazy" onerror="this.onerror=null;this.src='img/placeholder.png'">
                 </div>
-                <div class="tile-name" title="${name}">${name}</div>
+                <div class="tile-name" title="${escapeHtml(name)}">${escapeHtml(name)}</div>
             </div>
         `;
     }
@@ -389,19 +389,19 @@ class HomePage {
         const posterUrl = NodeCastUrl.image(poster, 'img/poster-placeholder.jpg');
 
         return `
-            <div class="dashboard-card" data-id="${item_id}" data-type="${type}" data-history-index="${index}">
+            <div class="dashboard-card" data-id="${escapeHtml(item_id)}" data-type="${escapeHtml(type)}" data-history-index="${escapeHtml(index)}">
                 <div class="card-image">
-                    <img src="${posterUrl}" alt="${data.title || item.name}" loading="lazy" onerror="this.onerror=null;this.src='img/poster-placeholder.jpg'">
+                    <img src="${escapeHtml(posterUrl)}" alt="${escapeHtml(data.title || item.name)}" loading="lazy" onerror="this.onerror=null;this.src='img/poster-placeholder.jpg'">
                     <div class="progress-bar-container">
-                        <div class="progress-bar" style="width: ${percent}%"></div>
+                        <div class="progress-bar" style="width: ${Number.isFinite(percent) ? percent : 0}%"></div>
                     </div>
                     <div class="play-icon-overlay">
                         <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
                     </div>
                 </div>
                 <div class="card-info">
-                    <div class="card-title" title="${item.name || data.title}">${item.name || data.title || 'Unknown Title'}</div>
-                    <div class="card-subtitle">${data.subtitle || (type === 'movie' ? 'Movie' : 'Series')}</div>
+                    <div class="card-title" title="${escapeHtml(item.name || data.title)}">${escapeHtml(item.name || data.title || 'Unknown Title')}</div>
+                    <div class="card-subtitle">${escapeHtml(data.subtitle || (type === 'movie' ? 'Movie' : 'Series'))}</div>
                 </div>
             </div>
         `;
@@ -414,16 +414,16 @@ class HomePage {
         const posterUrl = NodeCastUrl.image(poster, 'img/poster-placeholder.jpg');
 
         return `
-            <div class="dashboard-card" data-id="${item_id}" data-type="${type}">
+            <div class="dashboard-card" data-id="${escapeHtml(item_id)}" data-type="${escapeHtml(type)}">
                 <div class="card-image">
-                    <img src="${posterUrl}" alt="${item.name}" loading="lazy" onerror="this.onerror=null;this.src='img/poster-placeholder.jpg'">
+                    <img src="${escapeHtml(posterUrl)}" alt="${escapeHtml(item.name)}" loading="lazy" onerror="this.onerror=null;this.src='img/poster-placeholder.jpg'">
                     <div class="play-icon-overlay">
                         <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
                     </div>
                 </div>
                 <div class="card-info">
-                    <div class="card-title" title="${item.name || (data && data.title)}">${item.name || (data && data.title) || 'Unknown Title'}</div>
-                    <div class="card-subtitle">${(data && data.subtitle) || (type === 'movie' ? 'Movie' : 'Series')}</div>
+                    <div class="card-title" title="${escapeHtml(item.name || (data && data.title))}">${escapeHtml(item.name || (data && data.title) || 'Unknown Title')}</div>
+                    <div class="card-subtitle">${escapeHtml((data && data.subtitle) || (type === 'movie' ? 'Movie' : 'Series'))}</div>
                 </div>
             </div>
         `;

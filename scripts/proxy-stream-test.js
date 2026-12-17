@@ -70,6 +70,13 @@ async function readBody(response) {
     return Buffer.concat(chunks);
 }
 
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64');
+
+function assertProxySafety(response, label) {
+    assert.equal(response.headers.get('x-content-type-options'), 'nosniff', `${label}: nosniff`);
+    assert.match(response.headers.get('content-security-policy') || '', /(^|;\s*)sandbox(;|$)/, `${label}: sandboxing policy`);
+}
+
 async function run() {
     const dataDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'nodecast-proxy-stream-'));
     const sourcePort = await getFreePort();
@@ -160,6 +167,28 @@ async function run() {
                 clearInterval(timer);
                 disconnectedUpstreamClosed = true;
             });
+            return;
+        }
+
+        const typed = {
+            '/typed/page.html': ['text/html', '<!doctype html><script>parent.ran = true</script>'],
+            '/typed/logo.svg': ['image/svg+xml', '<svg xmlns="http://www.w3.org/2000/svg"><script>ran = true</script></svg>'],
+            '/typed/png-as-text': ['text/plain', PNG],
+            '/typed/untyped-png': [null, PNG],
+            '/typed/untyped-html': [null, '<!doctype html><script>ran = true</script>'],
+            '/typed/subtitles.vtt': ['text/vtt; charset=utf-8', 'WEBVTT\n\n'],
+            '/typed/movie.mp4': ['video/mp4', 'mp4-bytes'],
+            '/typed/xml': ['application/xml', '<x/>']
+        }[request.url];
+        if (typed) {
+            response.writeHead(200, typed[0] ? { 'Content-Type': typed[0] } : {});
+            response.end(typed[1]);
+            return;
+        }
+
+        if (request.url === '/typed/missing') {
+            response.writeHead(404, 'Missing <b>provider</b> file');
+            response.end();
             return;
         }
 
@@ -292,6 +321,41 @@ async function run() {
         await disconnectReader.read();
         await disconnectReader.cancel();
         await waitFor(() => disconnectedUpstreamClosed);
+
+        // Provider-controlled types: only media passes, and every response is
+        // marked so a browser never runs it as a page from this origin.
+        const image = target => `${appBaseUrl}/api/proxy/image?url=${encodeURIComponent(target)}`;
+        const get = url => fetch(url, { headers: { Cookie: cookie } });
+        const typeOf = response => (response.headers.get('content-type') || '').split(';')[0];
+        for (const [target, status, type] of [
+            [image(`${sourceBaseUrl}/typed/page.html`), 415, 'text/plain'],
+            [image(`${sourceBaseUrl}/typed/untyped-html`), 415, 'text/plain'],
+            [image(`${sourceBaseUrl}/typed/logo.svg`), 200, 'image/svg+xml'],
+            [image(`${sourceBaseUrl}/typed/png-as-text`), 200, 'image/png'],
+            [image(`${sourceBaseUrl}/typed/untyped-png`), 200, 'image/png'],
+            [image(`${sourceBaseUrl}/typed/missing`), 404, 'text/plain'],
+            [proxy(`${sourceBaseUrl}/typed/page.html`), 200, 'application/octet-stream'],
+            [proxy(`${sourceBaseUrl}/typed/logo.svg`), 200, 'application/octet-stream'],
+            [proxy(`${sourceBaseUrl}/typed/xml`), 200, 'application/octet-stream'],
+            [proxy(`${sourceBaseUrl}/typed/subtitles.vtt`), 200, 'text/vtt'],
+            [proxy(`${sourceBaseUrl}/typed/movie.mp4`), 200, 'video/mp4'],
+            [proxy(`${sourceBaseUrl}/binary`), 200, 'video/mp2t'],
+            [proxy(`${sourceBaseUrl}/typed/missing`), 404, 'text/plain']
+        ]) {
+            const response = await get(target);
+            const label = decodeURIComponent(target.split('url=')[1]).replace(sourceBaseUrl, '');
+            assert.equal(response.status, status, `${label}: status`);
+            assert.equal(typeOf(response), type, `${label}: type`);
+            assertProxySafety(response, label);
+            if (label === '/typed/png-as-text' || label === '/typed/untyped-png') {
+                assert.deepEqual(Buffer.from(await response.arrayBuffer()), PNG, `${label}: image bytes unchanged`);
+            } else {
+                await response.arrayBuffer();
+            }
+        }
+        const manifestSafety = await get(proxy(`${sourceBaseUrl}/playlist.m3u8`));
+        assertProxySafety(manifestSafety, 'HLS manifest');
+        await manifestSafety.text();
 
         console.log('Proxy streaming regression test passed.');
     } catch (error) {
