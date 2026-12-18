@@ -10,7 +10,7 @@ async function prepare(page, type = 'm3u', layout = 'grouped') {
             <div id="channel-list"></div><div id="context-menu"></div>`
     }));
     await page.goto('/catalogue-lifecycle-harness');
-    for (const file of ['components/ChannelList.js', 'components/SourceManager.js', 'pages/LivePage.js', 'pages/HomePage.js']) {
+    for (const file of ['htmlEscape.js', 'components/ChannelList.js', 'components/SourceManager.js', 'pages/LivePage.js', 'pages/HomePage.js']) {
         await page.addScriptTag({ path: path.join(__dirname, '../../public/js', file) });
     }
     await page.evaluate(({ type, layout }) => {

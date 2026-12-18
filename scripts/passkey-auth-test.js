@@ -118,7 +118,8 @@ function client(baseUrl) {
         });
         jar.absorb(response);
         const text = await response.text();
-        return { response, status: response.status, payload: text ? JSON.parse(text) : null, jar };
+        const json = response.headers.get('content-type')?.includes('application/json');
+        return { response, status: response.status, payload: text ? (json ? JSON.parse(text) : text) : null, jar };
     };
 }
 
@@ -617,16 +618,48 @@ async function run() {
         assert.equal(staleSecondFactor.status, 401, 'A sign-in started with the old password must not complete.');
         assert.equal(staleSecondFactor.jar.hasPrefix('nodecast_auth_'), false);
 
-        const staleRegistration = await registrationOptions(passwordResetJar, {
-            password: resetPassword, ...await passkeyFactor(passwordResetJar, passwordResetKey)
+        const endedSession = await request('/api/auth/passkeys', { jar: passwordResetJar });
+        assert.equal(endedSession.status, 401, 'A new password ends the sessions that were already signed in.');
+
+        async function signInResetViewer() {
+            const login = await beginPasswordLogin('ResetViewer', resetPassword);
+            const options = await request('/api/auth/2fa/passkey-options', { method: 'POST', jar: login.jar, body: {} });
+            const verified = await request('/api/auth/2fa/verify', {
+                method: 'POST',
+                jar: login.jar,
+                body: { credentialType: 'passkey', credential: passwordResetKey.assert(options.payload.options) }
+            });
+            assert.equal(verified.status, 200);
+            return login.jar;
+        }
+
+        const staleRegistrationJar = await signInResetViewer();
+        const staleRegistration = await registrationOptions(staleRegistrationJar, {
+            password: resetPassword, ...await passkeyFactor(staleRegistrationJar, passwordResetKey)
         });
         await changeResetPassword();
         const lateKey = new SoftwareAuthenticator({ ...rp, synced: true });
         const lateRegistration = await request('/api/auth/passkeys/registration/verify', {
-            method: 'POST', jar: passwordResetJar, body: { response: lateKey.register(staleRegistration.options), name: 'Late' }
+            method: 'POST', jar: staleRegistrationJar, body: { response: lateKey.register(staleRegistration.options), name: 'Late' }
         });
-        assert.equal(lateRegistration.status, 409, 'A registration authorized by the old password must not complete.');
-        assert.equal((await request('/api/auth/passkeys', { jar: passwordResetJar })).payload.passkeys.length, 1);
+        assert.equal(lateRegistration.status, 401,
+            'The password change ended this session, so a registration it started cannot complete.');
+
+        const resetJar = await signInResetViewer();
+        assert.equal((await request('/api/auth/passkeys', { jar: resetJar })).payload.passkeys.length, 1);
+
+        // Only the device that changes the account security stays signed in.
+        // A registration it started before that change must still not complete.
+        const renewedRegistration = await registrationOptions(resetJar, {
+            password: resetPassword, ...await passkeyFactor(resetJar, passwordResetKey)
+        });
+        assert.equal((await request('/api/auth/sessions/end-others', { method: 'POST', jar: resetJar })).status, 200);
+        const renewedLateKey = new SoftwareAuthenticator({ ...rp, synced: true });
+        const renewedLate = await request('/api/auth/passkeys/registration/verify', {
+            method: 'POST', jar: resetJar, body: { response: renewedLateKey.register(renewedRegistration.options), name: 'Late' }
+        });
+        assert.equal(renewedLate.status, 409, 'A registration started before the account security changed must not complete.');
+        assert.equal((await request('/api/auth/passkeys', { jar: resetJar })).payload.passkeys.length, 1);
 
         // Removing the last passkey leaves TOTP enabled when it is configured.
         const totpViewerPassword = crypto.randomBytes(24).toString('base64url');
