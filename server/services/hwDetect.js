@@ -5,11 +5,12 @@
  * - NVIDIA GPU (NVENC/NVDEC via nvidia-smi)
  * - VAAPI (Linux integrated GPU acceleration)
  * - QuickSync (Intel GPU acceleration)
- * 
+ * - Rockchip MPP (RK35xx hardware encoder, opt-in only)
+ *
  * Results are cached at startup and exposed via API.
  */
 
-const { execSync, exec } = require('child_process');
+const { execSync, exec, execFile } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -233,22 +234,85 @@ async function detectAMF() {
     }
 }
 
+const ROCKCHIP_MPP_DEVICE = '/dev/mpp_service';
+
+function runFFmpeg(ffmpegPath, args, timeout) {
+    return new Promise(resolve => {
+        execFile(ffmpegPath, args, { timeout, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
+            (error, stdout, stderr) => resolve({
+                ok: !error,
+                stdout: String(stdout || ''),
+                stderr: String(stderr || '')
+            }));
+    });
+}
+
+/**
+ * Detect Rockchip MPP hardware encoding (RK35xx boards with a vendor kernel).
+ * The device node and the encoder name alone do not prove that encoding works,
+ * so a short local test encode must also succeed.
+ */
+async function detectRockchipMpp({
+    ffmpegPath = 'ffmpeg',
+    platform = os.platform(),
+    device = ROCKCHIP_MPP_DEVICE,
+    deviceExists = candidate => fs.existsSync(candidate),
+    run = runFFmpeg
+} = {}) {
+    if (platform !== 'linux') {
+        return { available: false, reason: 'Rockchip MPP is Linux-only' };
+    }
+    if (!deviceExists(device)) {
+        return { available: false, reason: 'No Rockchip MPP device found' };
+    }
+
+    const encoders = await run(ffmpegPath, ['-hide_banner', '-encoders'], 5000);
+    if (!encoders.ok || !/\bh264_rkmpp\b/.test(encoders.stdout)) {
+        console.log('[HwDetect] Rockchip MPP device found, but FFmpeg has no h264_rkmpp encoder');
+        return { available: false, device, reason: 'FFmpeg has no Rockchip MPP encoder' };
+    }
+
+    const probe = await run(ffmpegPath, [
+        '-hide_banner', '-loglevel', 'error',
+        // Fail unless the encoder actually delivers packets: a clean exit
+        // alone does not prove that hardware encoding works.
+        '-abort_on', 'empty_output',
+        '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=25',
+        '-frames:v', '25', '-pix_fmt', 'nv12',
+        '-c:v', 'h264_rkmpp', '-b:v', '1M',
+        '-f', 'null', '-'
+    ], 15000);
+    if (!probe.ok) {
+        const detail = probe.stderr.trim().split('\n').filter(Boolean).pop() || 'no output';
+        console.log(`[HwDetect] Rockchip MPP test encode failed: ${detail.slice(0, 200)}`);
+        return { available: false, device, reason: 'Rockchip MPP test encode failed' };
+    }
+
+    console.log(`[HwDetect] Rockchip MPP encoder available: ${device}`);
+    return {
+        available: true,
+        device,
+        encoder: 'h264_rkmpp'
+    };
+}
+
 /**
  * Detect all hardware capabilities
  * Results are cached for performance
  */
-async function detect() {
+async function detect({ ffmpegPath = 'ffmpeg' } = {}) {
     if (hwCapabilities !== null) {
         return hwCapabilities;
     }
 
     console.log('[HwDetect] Probing hardware acceleration capabilities...');
 
-    const [nvidia, vaapi, qsv, amf] = await Promise.all([
+    const [nvidia, vaapi, qsv, amf, rkmpp] = await Promise.all([
         detectNvidia(),
         detectVAAPI(),
         detectQuickSync(),
-        detectAMF()
+        detectAMF(),
+        detectRockchipMpp({ ffmpegPath })
     ]);
 
     // Determine recommended encoder (priority: NVENC > AMF > QSV > VAAPI > Software)
@@ -263,11 +327,14 @@ async function detect() {
         recommended = 'vaapi';
     }
 
+    // Rockchip MPP is reported but never recommended: it is selected explicitly
+    // under Settings > Transcoding while support is limited to tested boards.
     hwCapabilities = {
         nvidia,
         amf,
         vaapi,
         qsv,
+        rkmpp,
         recommended,
         platform: os.platform(),
         detectedAt: new Date().toISOString()
@@ -288,9 +355,9 @@ function getCapabilities() {
 /**
  * Force re-detection (clears cache)
  */
-async function refresh() {
+async function refresh(options) {
     hwCapabilities = null;
-    return detect();
+    return detect(options);
 }
 
 module.exports = {
@@ -301,5 +368,6 @@ module.exports = {
     detectAMF,
     detectVAAPI,
     detectQuickSync,
+    detectRockchipMpp,
     findIntelRenderDevice
 };

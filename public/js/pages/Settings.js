@@ -647,6 +647,13 @@ class SettingsPage {
                 </div>`);
             }
 
+            if (hwInfo.rkmpp?.available) {
+                detected.push(`<div class="hw-info-item hw-available">
+                    <span class="hw-badge">✓ Rockchip MPP</span>
+                    <span class="hw-name">Select it under Hardware Encoder</span>
+                </div>`);
+            }
+
             let html;
             if (detected.length > 0) {
                 html = `<div class="hw-info-grid">${detected.join('')}</div>`;
