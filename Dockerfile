@@ -30,8 +30,12 @@ WORKDIR /app
 
 COPY package*.json ./
 
-# Build native production dependencies without retaining the toolchain later.
-RUN npm ci --omit=dev
+# Allow SQLite to install its native binding. The image supplies its own media
+# tools, so their npm installer scripts are not needed. This policy only
+# changes the manifest copy in this build stage, not source installations.
+RUN npm pkg set --json 'allowScripts={"better-sqlite3":true,"ffmpeg-static":false,"@ffprobe-installer/linux-x64":false,"@ffprobe-installer/linux-arm64":false}' \
+    && npm ci --omit=dev --strict-allow-scripts \
+    && node -e 'if (require("node:fs").existsSync(require("ffmpeg-static"))) throw new Error("Unexpected ffmpeg-static download in the dependency builder")'
 
 FROM ubuntu:24.04 AS media-build-packages
 
@@ -121,9 +125,9 @@ WORKDIR /app
 # Copy only the compiled production dependency tree from the builder stage.
 COPY --from=dependency-builder /app/node_modules ./node_modules
 
-# Keep package fallback paths on the same verified tools instead of retaining
-# older downloaded executables beside the system pair.
-RUN node -e 'const fs=require("fs"); for(const [path,target] of [[require("ffmpeg-static"),"/usr/local/bin/ffmpeg"],[require("@ffprobe-installer/ffprobe").path,"/usr/local/bin/ffprobe"]]) { if(!path) throw new Error("Media fallback path unavailable"); fs.unlinkSync(path); fs.symlinkSync(target,path); }'
+# Keep package fallback paths on the same verified tools. FFmpeg was not
+# downloaded, whereas the FFprobe tarball still contains its executable.
+RUN node -e 'const fs=require("node:fs"); for(const [path,target] of [[require("ffmpeg-static"),"/usr/local/bin/ffmpeg"],[require("@ffprobe-installer/ffprobe").path,"/usr/local/bin/ffprobe"]]) { if(!path) throw new Error("Media fallback path unavailable"); fs.rmSync(path,{force:true}); fs.symlinkSync(target,path); }'
 
 # Copy application files
 COPY . .
