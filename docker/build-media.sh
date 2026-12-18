@@ -23,6 +23,37 @@ grep -F "[GNUPG:] VALIDSIG $fingerprint " signature-status
 cp source.tar.xz "$record/sources/ffmpeg-$version.tar.xz"
 cp source.tar.xz.asc "$record/sources/ffmpeg-$version.tar.xz.asc"
 cp release-key.asc "$record/sources/ffmpeg-release-key.asc"
+
+# Rockchip MPP (arm64 only) provides the h264_rkmpp/hevc_rkmpp encoders on
+# RK35xx boards. It is built as a static library from a pinned upstream
+# revision, so the runtime image needs no extra shared library.
+mpp_release=1.1.0
+mpp_revision=c08762ebfadeb4e986d2fed993bc7a54862d3ebe
+mpp_digest=82da3d7ea5926021d48fcaf56cde2e6cb39c3eaad11e06f3cf2a9bfbb3133852
+mpp_root=/opt/rockchip-mpp
+if [ "${TARGETARCH:?}" = arm64 ]; then
+    curl --fail --location --retry 3 --proto '=https' -o mpp-source.tar.gz \
+        "https://github.com/rockchip-linux/mpp/archive/$mpp_revision.tar.gz"
+    printf '%s  mpp-source.tar.gz\n' "$mpp_digest" | sha256sum --check --strict
+    cp mpp-source.tar.gz "$record/sources/rockchip-mpp-$mpp_revision.tar.gz"
+    mkdir mpp-source
+    tar -xzf mpp-source.tar.gz -C mpp-source --strip-components=1
+    cmake -S mpp-source -B mpp-build -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX="$mpp_root" -DBUILD_TEST=OFF
+    cmake --build mpp-build -j "${BUILD_JOBS:-4}"
+    cmake --install mpp-build
+    find "$mpp_root" -name 'librockchip_mpp.so*' -delete
+    mpp_pc=$(find "$mpp_root" -name rockchip_mpp.pc)
+    sed -i 's/^Libs: \(.*\)$/Libs: \1 -lpthread/' "$mpp_pc"
+    PKG_CONFIG_PATH=$(dirname "$mpp_pc")
+    export PKG_CONFIG_PATH
+    cp mpp-source/LICENSES/Apache-2.0 "$record/COPYING.rockchip-mpp.Apache-2.0"
+    cp mpp-source/LICENSES/MIT "$record/COPYING.rockchip-mpp.MIT"
+    printf 'release=%s\nrevision=%s\nsource_sha256=%s\npkgconfig_version=%s\n' \
+        "$mpp_release" "$mpp_revision" "$mpp_digest" "$(pkg-config --modversion rockchip_mpp)" \
+        > "$record/rockchip-mpp-source.txt"
+fi
+
 tar -xf source.tar.xz
 cd "ffmpeg-$version"
 
@@ -47,11 +78,24 @@ set -- --prefix="$root" --disable-debug --disable-doc --disable-ffplay \
 if [ "${TARGETARCH:?}" = amd64 ]; then
     set -- "$@" --enable-libvpl
 fi
+# Rockchip MPP is Apache-2.0 licensed, which FFmpeg accepts only under GPLv3
+# (--enable-version3). NodeCast TV Plus itself is GPL-3.0-only.
+if [ "${TARGETARCH:?}" = arm64 ]; then
+    set -- "$@" --enable-rkmpp --enable-version3
+fi
 ./configure "$@"
 cp ffbuild/config.log "$record/ffmpeg-config.log"
 cp config.h "$record/ffmpeg-config.h"
-cp COPYING.GPLv2 "$record/COPYING.FFmpeg"
+# COPYING.FFmpeg carries the licence of this build: GPLv3 when Rockchip MPP
+# is enabled, GPLv2 otherwise. ffmpeg-license.txt records FFmpeg's own label.
+if [ "${TARGETARCH:?}" = arm64 ]; then
+    cp COPYING.GPLv3 "$record/COPYING.FFmpeg"
+else
+    cp COPYING.GPLv2 "$record/COPYING.FFmpeg"
+fi
 cp COPYING.LGPLv2.1 "$record/COPYING.LGPLv2.1"
+sed -n 's/^#define FFMPEG_LICENSE "\(.*\)"$/\1/p' config.h > "$record/ffmpeg-license.txt"
+grep -q . "$record/ffmpeg-license.txt"
 printf 'version=%s\nsource_sha256=%s\nsigning_fingerprint=%s\narchitecture=%s\n' \
     "$version" "$digest" "$fingerprint" "$TARGETARCH" > "$record/ffmpeg-source.txt"
 printf '%s\n' "$@" > "$record/configure-arguments.txt"

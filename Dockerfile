@@ -57,6 +57,9 @@ RUN echo "Refreshing media build packages for ${RUNTIME_REFRESH}" \
     && if [ "$TARGETARCH" = "amd64" ]; then \
         apt-get install -y --no-install-recommends libvpl-dev; \
     fi \
+    && if [ "$TARGETARCH" = "arm64" ]; then \
+        apt-get install -y --no-install-recommends cmake; \
+    fi \
     && rm -rf /var/lib/apt/lists/*
 
 # Always refresh build packages, but key compilation on their actual contents.
