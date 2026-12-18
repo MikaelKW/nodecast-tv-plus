@@ -73,13 +73,13 @@
     },
     "dependencies": {
         "@ffprobe-installer/ffprobe": "^2.1.2",
-        "@simplewebauthn/server": "^14.0.3",
+        "@simplewebauthn/server": "^14.2.0",
         "bcryptjs": "^3.0.3",
         "better-sqlite3": "^12.5.0",
         "compression": "^1.8.2",
         "dotenv": "^18.0.10",
         "express": "^4.22.2",
-        "express-rate-limit": "^8.7.5",
+        "express-rate-limit": "^8.7.6",
         "express-session": "^1.19.0",
         "jsonwebtoken": "^9.0.3",
         "otpauth": "^9.6.0",
@@ -101,6 +101,6 @@
         "node": ">=20.0.0"
     },
     "devDependencies": {
-        "@playwright/test": "^1.65.1"
+        "@playwright/test": "^1.66.0"
     }
 }
