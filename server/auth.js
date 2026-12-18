@@ -1,3 +1,4 @@
+const crypto = require('node:crypto');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const passport = require('passport');
@@ -99,15 +100,24 @@ async function verifyPassword(password, hash) {
     return bcrypt.compare(password, hash);
 }
 
+function newSessionId() {
+    return crypto.randomBytes(18).toString('base64url');
+}
+
 /**
- * Generate JWT token
+ * Generate a session token for the stored account record. The token carries
+ * the account's current security epoch and a session ID, so the session ends
+ * when the epoch advances or when that ID is signed out. Pass the session ID
+ * to renew an existing session after a change made on the same device.
  */
-function generateToken(user) {
+function generateToken(user, { sessionId = newSessionId() } = {}) {
     return jwt.sign(
         {
             id: user.id,
             username: user.username,
-            role: user.role
+            role: user.role,
+            sid: sessionId,
+            authEpoch: Number(user.authEpoch) || 0
         },
         JWT_SECRET,
         { expiresIn: JWT_EXPIRY }
@@ -172,23 +182,31 @@ function configureLocalStrategy(getUserByUsername, verifyUserPassword) {
 /**
  * Configure Passport JWT Strategy for token-based authentication
  */
-function configureJwtStrategy(getUserById) {
+function configureJwtStrategy(getUserById, isSessionCurrent) {
+    if (typeof isSessionCurrent !== 'function') {
+        throw new TypeError('A session check is required.');
+    }
     const options = {
         jwtFromRequest: ExtractJwt.fromExtractors([
             ExtractJwt.fromAuthHeaderAsBearerToken(),
             extractJwtFromCookie
         ]),
-        secretOrKey: JWT_SECRET
+        secretOrKey: JWT_SECRET,
+        passReqToCallback: true
     };
 
-    passport.use(new JwtStrategy(options, async (payload, done) => {
+    passport.use(new JwtStrategy(options, async (req, payload, done) => {
         try {
             const user = await getUserById(payload.id);
 
-            if (!user) {
+            // Tokens issued before sessions carried an epoch and session ID
+            // are rejected, as are sessions that were signed out or ended by
+            // a security change.
+            if (!user || !isSessionCurrent(user, payload)) {
                 return done(null, false);
             }
 
+            req.authSession = { sid: payload.sid, authEpoch: payload.authEpoch };
             return done(null, {
                 id: user.id,
                 username: user.username,
@@ -219,10 +237,20 @@ function configureSessionSerialization(getUserById) {
     });
 }
 
+function idTokenClaims(idToken) {
+    try {
+        const payload = String(idToken || '').split('.')[1];
+        const claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+        return claims && typeof claims === 'object' ? claims : {};
+    } catch {
+        return {};
+    }
+}
+
 /**
  * Configure Passport OpenID Connect Strategy
  */
-async function configureOidcStrategy(findUserByOidcId, findUserByEmail, createUser) {
+async function configureOidcStrategy(resolveSignIn) {
     if (!process.env.OIDC_ISSUER_URL || !process.env.OIDC_CLIENT_ID || !process.env.OIDC_CLIENT_SECRET) {
         console.warn('OIDC configuration missing - SSO disabled');
         return false;
@@ -253,74 +281,29 @@ async function configureOidcStrategy(findUserByOidcId, findUserByEmail, createUs
         callbackURL: process.env.OIDC_CALLBACK_URL || withBasePath('/api/auth/oidc/callback'),
         scope: ['openid', 'profile', 'email']
     },
-        async (...args) => {
-            // The done callback is always the last argument
-            const done = args[args.length - 1];
-
-            // Map known arguments
-            // Standard: issuer, sub, profile, accessToken, refreshToken, done
-            // Some versions: issuer, sub, profile, accessToken, refreshToken, params, done
-
-            let issuer, sub, profile;
-
-            if (args.length === 3) {
-                // Scenario: (issuer, profile, done)
-                const arg0 = args[0];
-                const arg1 = args[1];
-
-                if (typeof arg1 === 'object' && arg1.id) {
-                    issuer = arg0;
-                    profile = arg1;
-                    sub = profile.id;
-                } else if (typeof arg0 === 'string' && typeof arg1 === 'string') {
-                    issuer = arg0;
-                    sub = arg1;
-                    profile = { id: sub, displayName: 'Unknown' };
-                }
-            } else if (args.length >= 4) {
-                // Assume standard: iss, sub, profile...
-                issuer = args[0];
-                sub = args[1];
-                profile = args[2];
-            }
-
-            if (!sub && profile && profile.id) sub = profile.id;
-
-            if (!sub) {
-                return done(new Error('Could not identify OIDC Subject (sub) from arguments'));
-            }
-
+        // Five parameters select the library's (issuer, profile, context,
+        // idToken, done) form. The ID token has already been checked for
+        // issuer, audience and expiry; its claims carry email_verified.
+        async (issuer, profile, _context, idToken, done) => {
             try {
-                // 1. Try to find by OIDC ID (sub)
-                let user = await findUserByOidcId(sub);
-
-                // 2. If not found, try to match by email
-                // Extract email - handle both profile.emails[] (Google) and profile.email (others)
-                const email = profile.emails?.[0]?.value || profile.email || profile._json?.email;
-
-                if (!user && email) {
-                    user = await findUserByEmail(email);
-
-                    // If found by email but no OIDC ID, link them
-                    if (user && !user.oidcId) {
-                        // We don't have a direct update method for specific fields without full user object in this context
-                        // Ideally we'd update the user here. For now, we'll just log in.
-                        // Future: Update user with oidcId
-                    }
+                const claims = idTokenClaims(idToken);
+                const subject = typeof claims.sub === 'string' && claims.sub ? claims.sub : profile?.id;
+                if (typeof subject !== 'string' || !subject) {
+                    return done(new Error('Could not identify the single sign-on subject.'));
                 }
+                const email = typeof claims.email === 'string' && claims.email
+                    ? claims.email
+                    : (profile?.emails?.[0]?.value || null);
+                const username = profile?.username || profile?.displayName
+                    || (email ? email.split('@')[0] : `user_${subject.substring(0, 8)}`);
 
-                // 3. If still not found, create new user (JIT Provisioning)
-                if (!user) {
-                    const username = profile.username || profile.displayName || (email ? email.split('@')[0] : `user_${sub.substring(0, 8)}`);
-
-                    user = await createUser({
-                        username: username,
-                        role: 'viewer', // Default role for SSO users
-                        oidcId: sub,
-                        email: email || null
-                    });
-                }
-
+                const user = await resolveSignIn({
+                    issuer,
+                    subject,
+                    email,
+                    emailVerified: claims.email_verified === true,
+                    username
+                });
                 return done(null, user);
             } catch (err) {
                 return done(err);

@@ -211,7 +211,7 @@ class EpgGuide {
             this.container.innerHTML = `
         <div class="empty-state">
           <p>Error loading EPG</p>
-          <p class="hint">${err.message}</p>
+          <p class="hint">${escapeHtml(err.message)}</p>
         </div>
       `;
         }
@@ -408,7 +408,7 @@ class EpgGuide {
             return;
         }
         if (this.loadError) {
-            this.container.innerHTML = `<div class="empty-state"><p>Error loading EPG</p><p class="hint">${this.loadError}</p></div>`;
+            this.container.innerHTML = `<div class="empty-state"><p>Error loading EPG</p><p class="hint">${escapeHtml(this.loadError)}</p></div>`;
             return;
         }
 
@@ -467,7 +467,7 @@ class EpgGuide {
             }
 
             optionsHtml += `<option value="" ${currentValue === '' ? 'selected' : ''}>All Groups</option>`;
-            optionsHtml += groups.map(g => `<option value="${g}" ${g === currentValue ? 'selected' : ''}>${g}</option>`).join('');
+            optionsHtml += groups.map(g => `<option value="${escapeHtml(g)}" ${g === currentValue ? 'selected' : ''}>${escapeHtml(g)}</option>`).join('');
 
             this.groupSelect.innerHTML = optionsHtml;
         } else if (this.groupSelect) {
@@ -666,9 +666,9 @@ class EpgGuide {
             <button class="favorite-btn ${isFavorite ? 'active' : ''}" title="${isFavorite ? 'Remove from Favorites' : 'Add to Favorites'}">
               ${isFavorite ? Icons.favorite : Icons.favoriteOutline}
             </button>
-            <img class="epg-channel-logo" src="${logo}" 
+            <img class="epg-channel-logo" src="${escapeHtml(logo)}" 
                  alt="" onerror="this.onerror=null;this.src='img/placeholder.png'">
-            <span class="epg-channel-name">${name}</span>
+            <span class="epg-channel-name">${escapeHtml(name)}</span>
             <div class="resize-handle"></div>
           </div>
           <div class="epg-programs">
@@ -730,7 +730,7 @@ class EpgGuide {
         }
 
         // Update DOM (All matching buttons in EPG)
-        const rows = this.container.querySelectorAll(`.epg-channel-row[data-channel-id="${channelId}"][data-source-id="${sourceId}"]`);
+        const rows = this.container.querySelectorAll(`.epg-channel-row[data-channel-id="${escapeSelectorValue(channelId)}"][data-source-id="${escapeSelectorValue(sourceId)}"]`);
         rows.forEach(row => {
             const btn = row.querySelector('.favorite-btn');
             if (btn) {
@@ -813,7 +813,7 @@ class EpgGuide {
         }
 
         // Update DOM (All instances in EPG)
-        const rows = this.container.querySelectorAll(`.epg-channel-row[data-channel-id="${channelId}"][data-source-id="${sourceId}"]`);
+        const rows = this.container.querySelectorAll(`.epg-channel-row[data-channel-id="${escapeSelectorValue(channelId)}"][data-source-id="${escapeSelectorValue(sourceId)}"]`);
         rows.forEach(row => {
             const btn = row.querySelector('.favorite-btn');
             if (btn) {
@@ -877,11 +877,11 @@ class EpgGuide {
             html += `
         <div class="epg-program ${isCurrent ? 'current' : ''}" 
              style="width: ${width}px;"
-             data-title="${prog.title || ''}"
-             data-description="${prog.description || ''}"
-             data-start="${prog.start}"
-             data-stop="${prog.stop}">
-          <div class="epg-program-title">${prog.title || 'Unknown'}</div>
+             data-title="${escapeHtml(prog.title || '')}"
+             data-description="${escapeHtml(prog.description || '')}"
+             data-start="${escapeHtml(prog.start)}"
+             data-stop="${escapeHtml(prog.stop)}">
+          <div class="epg-program-title">${escapeHtml(prog.title || 'Unknown')}</div>
           <div class="epg-program-time">
             ${new Date(prog.start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
           </div>
@@ -970,7 +970,7 @@ class EpgGuide {
         body.innerHTML = `
       <p><strong>Time:</strong> ${start.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} - ${stop.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
       <p><strong>Description:</strong></p>
-      <p>${data.description || 'No description available'}</p>
+      <p>${escapeHtml(data.description || 'No description available')}</p>
     `;
 
         footer.innerHTML = '<button class="btn btn-secondary" id="modal-close">Close</button>';

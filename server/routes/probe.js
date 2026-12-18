@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { spawn } = require('child_process');
+const { spawnMediaTool } = require('../services/mediaToolNetwork');
 const auth = require('../auth');
 const { appendHttpReconnectArgs } = require('../services/ffmpegNetwork');
 const { FFMPEG_PROTOCOL_WHITELIST, redactText, redactUrl } = require('../services/urlSecurity');
@@ -53,7 +53,7 @@ function probeStream(url, ffprobePath, userAgent = null, timeout = 15000, signal
             url
         );
 
-        const proc = spawn(ffprobePath, args);
+        const proc = spawnMediaTool(ffprobePath, args);
         let stdout = '';
         let stderr = '';
         let settled = false;
