@@ -237,8 +237,11 @@ async function detectAMF() {
 const ROCKCHIP_MPP_DEVICE = '/dev/mpp_service';
 
 function runFFmpeg(ffmpegPath, args, timeout) {
+    // The image silences Rockchip MPP's own messages for ordinary media tool
+    // runs. Detection re-enables them so a failed test encode shows the reason.
+    const env = { ...process.env, mpp_syslog_perror: '1' };
     return new Promise(resolve => {
-        execFile(ffmpegPath, args, { timeout, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
+        execFile(ffmpegPath, args, { timeout, windowsHide: true, maxBuffer: 4 * 1024 * 1024, env },
             (error, stdout, stderr) => resolve({
                 ok: !error,
                 stdout: String(stdout || ''),
@@ -283,8 +286,8 @@ async function detectRockchipMpp({
         '-f', 'null', '-'
     ], 15000);
     if (!probe.ok) {
-        const detail = probe.stderr.trim().split('\n').filter(Boolean).pop() || 'no output';
-        console.log(`[HwDetect] Rockchip MPP test encode failed: ${detail.slice(0, 200)}`);
+        const detail = probe.stderr.trim().split('\n').filter(Boolean).slice(-3).join(' | ') || 'no output';
+        console.log(`[HwDetect] Rockchip MPP test encode failed: ${detail.slice(0, 500)}`);
         return { available: false, device, reason: 'Rockchip MPP test encode failed' };
     }
 

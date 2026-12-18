@@ -139,6 +139,11 @@ COPY . .
 ARG NODECAST_REVISION=unknown
 ENV NODECAST_REVISION=${NODECAST_REVISION}
 
+# The arm64 FFmpeg includes Rockchip MPP, which reports its hardware probe on
+# every start. Keep those messages out of the media tool output; Rockchip MPP
+# detection turns them back on for its own test encode.
+ENV mpp_syslog_perror=0
+
 # Create data and cache directories
 RUN mkdir -p /app/data /app/transcode-cache && chmod 777 /app/transcode-cache \
     && node scripts/container-runtime-test.js
