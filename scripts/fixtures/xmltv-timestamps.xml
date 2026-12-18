@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<tv>
+  <channel id="timestamp.test"><display-name>Timestamp Test</display-name></channel>
+  <programme start="20260714060000 +0000" stop="20260714063000 +0000" channel="timestamp.test"><title>Seconds</title><desc>Café &amp; weather</desc></programme>
+  <programme start="202607140630 +0000" stop="202607140700 +0000" channel="timestamp.test"><title>Minutes</title></programme>
+  <programme start="20260230070000 +0000" stop="20260714073000 +0000" channel="timestamp.test"><title>Invalid start</title></programme>
+  <programme start="20260714073000 +0000" stop="20260714250000 +0000" channel="timestamp.test"><title>Invalid stop</title></programme>
+</tv>
