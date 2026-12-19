@@ -1342,7 +1342,11 @@ class VideoPlayer {
                 this.updateTranscodeStatus(statusMode, statusText);
                 const playlistUrl = await this.startTranscodeSession(
                     streamUrl,
-                    { videoMode: 'encode' },
+                    {
+                        videoMode: 'encode',
+                        // Lets the server keep a lower-resolution source below Max Resolution.
+                        videoHeight: Number(qualitySourceInfo?.height) || undefined
+                    },
                     playAbortController.signal
                 );
                 if (this._playId !== playId) return;

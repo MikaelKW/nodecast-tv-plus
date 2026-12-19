@@ -1055,6 +1055,8 @@ class WatchPage {
             const playlistUrl = await this.startTranscodeSession(url, {
                 videoMode: 'encode',
                 seekOffset: this.resumeTime,
+                // Lets the server keep a lower-resolution source below Max Resolution.
+                videoHeight: Number(this.currentStreamInfo?.height) || undefined,
                 ...this.getSelectedAudioOptions()
             }, diagnosticPlayId);
             this.assertPlaybackRequestCurrent(diagnosticPlayId);
