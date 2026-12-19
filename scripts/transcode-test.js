@@ -6,6 +6,18 @@ const os = require('node:os');
 const path = require('node:path');
 const testRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'nodecast-transcode-test-'));
 process.env.NODECAST_CACHE_DIR = path.join(testRoot, 'cache');
+// FFmpeg reaches the loopback fixtures through the media tool network
+// checkpoint, as in production. The fixtures stand in for configured providers.
+process.env.ALLOW_LOCAL_MEDIA_URLS = 'true';
+const configuredFixtureUrls = [];
+const mediaAccessPath = require.resolve('../server/services/mediaAccess');
+require.cache[mediaAccessPath] = {
+    id: mediaAccessPath,
+    filename: mediaAccessPath,
+    loaded: true,
+    exports: { configuredSourceUrls: async () => configuredFixtureUrls.slice() }
+};
+const mediaToolNetwork = require('../server/services/mediaToolNetwork');
 const { resolveFFmpegPath } = require('../server/services/ffmpegBinary');
 const ffmpegPath = resolveFFmpegPath().path;
 const bundledFfprobePath = require('@ffprobe-installer/ffprobe').path;
@@ -96,6 +108,7 @@ async function createTransientServer(mediaPath, initialStatus) {
         server.listen(0, '127.0.0.1', resolve);
     });
     const { port } = server.address();
+    configuredFixtureUrls.push(`http://127.0.0.1:${port}`);
     return {
         url: `http://127.0.0.1:${port}/sample.mp4`,
         requestCount: () => requests,
@@ -147,6 +160,7 @@ async function createDroppedLiveServer(mediaPath) {
         server.listen(0, '127.0.0.1', resolve);
     });
     const { port } = server.address();
+    configuredFixtureUrls.push(`http://127.0.0.1:${port}`);
     return {
         url: `http://127.0.0.1:${port}/live.ts`,
         requestCount: () => requests,
@@ -172,6 +186,7 @@ async function waitFor(predicate, timeoutMs, message) {
 async function main() {
     assert.ok(ffmpegPath, 'System FFmpeg or the optional ffmpeg-static package is required for the transcode test.');
     assert.ok(!HTTP_RECONNECT_ARGS.includes('-http_persistent'), 'Do not use an option unsupported by the bundled FFmpeg.');
+    await mediaToolNetwork.start();
 
     const leaseId = 'controlled_playback_lease_0001';
     assert.equal(normalizePlaybackLeaseId(leaseId), leaseId);
@@ -284,6 +299,9 @@ async function main() {
         audioChannels: 2
     });
     const selectedAudioArgs = selectedAudioSession.buildFFmpegArgs();
+    assert.equal(selectedAudioArgs.filter(value => value === '-user_agent').length, 1,
+        'A transcode session passes User-Agent once.');
+    assert.ok(selectedAudioArgs.indexOf('-user_agent') < selectedAudioArgs.indexOf('-i'));
     const selectedAudioMap = selectedAudioArgs.findIndex((value, index) => (
         value === '-map' && selectedAudioArgs[index + 1] === '0:3?'
     ));
@@ -548,6 +566,7 @@ async function main() {
             await droppedLiveServer.close();
         }
     } finally {
+        await mediaToolNetwork.stop();
         fs.rmSync(testRoot, { recursive: true, force: true });
     }
 

@@ -6,7 +6,7 @@
  */
 class AuthLogPanel {
     static LABELS = Object.freeze({
-        event: { sign_in: 'Sign-in', sign_out: 'Sign-out', setup: 'Initial setup', failure_summary: 'Grouped failures', activity_summary: 'Grouped activity' },
+        event: { sign_in: 'Sign-in', sign_out: 'Sign-out', sessions_ended: 'Signed out everywhere', setup: 'Initial setup', failure_summary: 'Grouped failures', activity_summary: 'Grouped activity' },
         outcome: { success: 'Succeeded', failure: 'Failed', mfa_required: 'Two-factor required', summary: 'Mixed activity' },
         method: {
             password: 'Password',

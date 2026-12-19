@@ -293,5 +293,6 @@ async function waitWithSignal(promise, signal) {
 module.exports = {
     assertSafeOutboundUrl,
     classifyIp,
-    fetchWithPolicy
+    fetchWithPolicy,
+    resolveSafeOutboundTarget
 };

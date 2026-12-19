@@ -39,7 +39,7 @@ function createHarness(type = 'm3u') {
             }
         }
     });
-    for (const file of ['components/ChannelList.js', 'components/SourceManager.js', 'pages/LivePage.js', 'pages/HomePage.js']) {
+    for (const file of ['htmlEscape.js', 'components/ChannelList.js', 'components/SourceManager.js', 'pages/LivePage.js', 'pages/HomePage.js']) {
         const filename = path.join(__dirname, '../public/js', file);
         vm.runInContext(fs.readFileSync(filename, 'utf8'), context, { filename });
     }
