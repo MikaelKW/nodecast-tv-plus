@@ -12,7 +12,7 @@ const { randomUUID } = require('node:crypto');
  * the authentication result. Attempted usernames may contain mistaken input.
  */
 
-const EVENTS = Object.freeze(['sign_in', 'sign_out', 'setup', 'failure_summary', 'activity_summary']);
+const EVENTS = Object.freeze(['sign_in', 'sign_out', 'sessions_ended', 'setup', 'failure_summary', 'activity_summary']);
 
 const OUTCOMES = Object.freeze(['success', 'failure', 'mfa_required', 'summary']);
 
@@ -42,6 +42,7 @@ const REASONS = Object.freeze({
     mfa_rate_limited: 'Blocked by the two-factor rate limit.',
     mfa_challenge_expired: 'The two-factor challenge had expired.',
     mfa_challenge_invalid: 'The two-factor challenge was no longer valid.',
+    mfa_challenge_in_use: 'Another verification of the same two-factor challenge was in progress.',
     sso_failed: 'The single sign-on provider did not authenticate the user.',
     sso_unavailable: 'Single sign-on was unavailable.',
     server_error: 'The server could not complete authentication.'

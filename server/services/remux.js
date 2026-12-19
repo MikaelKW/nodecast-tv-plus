@@ -42,7 +42,6 @@ function buildRemuxArgs({ url, userAgent, audioCodecs = [], output = '-' }) {
         '-hide_banner',
         '-loglevel', 'warning',
         '-user_agent', userAgent,
-        '-user_agent', userAgent,
         // Standard probe size to handle complex containers (MKV) correctly
         '-probesize', '5000000',
         '-analyzeduration', '5000000',

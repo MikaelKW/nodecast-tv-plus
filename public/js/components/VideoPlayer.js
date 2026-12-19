@@ -9,7 +9,8 @@ function isMobile() {
 }
 
 class VideoPlayer {
-    constructor() {
+    constructor(app) {
+        this.app = app;
         this.video = document.getElementById('video-player');
 
         // iOS: ensure inline playback (not fullscreen by default)
@@ -154,7 +155,8 @@ class VideoPlayer {
             // Fall back to localStorage for backwards compatibility
             try {
                 // Keep the legacy storage key so upstream users retain their player settings after upgrading.
-                const saved = localStorage.getItem('nodecast_tv_player_settings');
+                const saved = this.app?.currentUser?.role === 'admin'
+                    ? localStorage.getItem('nodecast_tv_player_settings') : null;
                 if (saved) {
                     this.settings = { ...this.getDefaultSettings(), ...JSON.parse(saved) };
                     console.log('[Player] Settings loaded from localStorage (fallback)');
@@ -162,6 +164,26 @@ class VideoPlayer {
             } catch (localErr) {
                 console.error('[Player] Error loading localStorage settings:', localErr);
             }
+        }
+    }
+
+    viewerVolumeStorageKey() {
+        const user = this.app?.currentUser;
+        return user?.role === 'viewer' && user.id != null
+            ? `nodecast_tv_player_volume:${user.id}` : null;
+    }
+
+    loadViewerVolume() {
+        const key = this.viewerVolumeStorageKey();
+        if (!key || !this.settings.rememberVolume) return;
+        try {
+            const saved = JSON.parse(localStorage.getItem(key));
+            if (Number.isFinite(saved?.lastVolume) && saved.lastVolume >= 0 && saved.lastVolume <= 100) {
+                this.settings.lastVolume = saved.lastVolume;
+                this.viewerMuted = saved.muted === true;
+            }
+        } catch {
+            // Invalid or unavailable browser storage leaves the defaults intact.
         }
     }
 
@@ -181,6 +203,20 @@ class VideoPlayer {
      * Save settings to server API
      */
     async saveSettings() {
+        if (this.app?.currentUser?.role !== 'admin') {
+            const key = this.viewerVolumeStorageKey();
+            if (key && this.settings.rememberVolume) {
+                try {
+                    localStorage.setItem(key, JSON.stringify({
+                        lastVolume: this.settings.lastVolume,
+                        muted: this.video.muted
+                    }));
+                } catch {
+                    // Playback remains usable when browser storage is unavailable.
+                }
+            }
+            return;
+        }
         try {
             await API.settings.update(this.settingsForSave());
             console.log('[Player] Settings saved to server');
@@ -678,8 +714,12 @@ class VideoPlayer {
 
     init() {
         // Apply default/remembered volume
+        this.loadViewerVolume();
         const volume = this.settings.rememberVolume ? this.settings.lastVolume : this.settings.defaultVolume;
         this.video.volume = volume / 100;
+        if (this.viewerVolumeStorageKey() && this.settings.rememberVolume) {
+            this.video.muted = this.viewerMuted === true;
+        }
 
         // Save volume changes
         this.video.addEventListener('volumechange', () => {
@@ -886,6 +926,18 @@ class VideoPlayer {
     }
 
     /**
+     * Release the HLS.js instance and its audio recovery helper.
+     */
+    detachHlsPlayback() {
+        this.audioRecovery?.dispose();
+        this.audioRecovery = null;
+        if (this.hls) {
+            this.hls.destroy();
+            this.hls = null;
+        }
+    }
+
+    /**
      * Stop and cleanup current transcode session
      */
     async stopTranscodeSession() {
@@ -893,6 +945,10 @@ class VideoPlayer {
         if (this.currentSessionId) {
             const sessionId = this.currentSessionId;
             this.currentSessionId = null;
+            // The session's playlist disappears as soon as the server deletes
+            // it. Release HLS.js first so a live playlist refresh cannot reach
+            // the session while the deletion is in flight.
+            this.detachHlsPlayback();
             console.log('[Player] Stopping transcode session:', sessionId);
             try {
                 await fetch(NodeCastUrl.resolve(`/api/transcode/${sessionId}`), { method: 'DELETE' });
