@@ -4,22 +4,20 @@ All notable changes to NodeCast TV Plus are documented in this file.
 
 The project follows [Semantic Versioning](https://semver.org/). Historical notes below distinguish upstream development from formal NodeCast TV Plus releases.
 
-## [2.8.1] - 2026-12-17
+## [2.8.1] - 2026-12-18
 
 This maintenance release contains security fixes, adds controls for signing out other devices, carries over authenticator-app two-factor authentication from upstream NodeCast TV v2.2.8, and improves artwork loading, Viewer playback preferences, the Live TV Favourites group and channel switching.
 
 ### Security
 
-This release fixes the issues described in the following security advisories. Details will be added after the advisories are published.
-
-- [GHSA-9qfg-93j9-v244](https://github.com/MikaelKW/nodecast-tv-plus/security/advisories/GHSA-9qfg-93j9-v244)
-- [GHSA-j8r5-gr25-g2cj](https://github.com/MikaelKW/nodecast-tv-plus/security/advisories/GHSA-j8r5-gr25-g2cj)
-- [GHSA-j425-rc34-2xmc](https://github.com/MikaelKW/nodecast-tv-plus/security/advisories/GHSA-j425-rc34-2xmc)
-- [GHSA-f64v-qm7h-qhmx](https://github.com/MikaelKW/nodecast-tv-plus/security/advisories/GHSA-f64v-qm7h-qhmx)
-- [GHSA-fg8q-h9hf-9g7x](https://github.com/MikaelKW/nodecast-tv-plus/security/advisories/GHSA-fg8q-h9hf-9g7x)
-- [GHSA-938c-vrxx-88cv](https://github.com/MikaelKW/nodecast-tv-plus/security/advisories/GHSA-938c-vrxx-88cv)
-- [GHSA-h4pv-hjww-q466](https://github.com/MikaelKW/nodecast-tv-plus/security/advisories/GHSA-h4pv-hjww-q466)
-- [GHSA-q63f-xr3q-87r4](https://github.com/MikaelKW/nodecast-tv-plus/security/advisories/GHSA-q63f-xr3q-87r4)
+- Display provider catalogue titles and image addresses in the Movies, Series, Home and Watch views as text, so provider-supplied values cannot run as page code. [GHSA-9qfg-93j9-v244](https://github.com/MikaelKW/nodecast-tv-plus/security/advisories/GHSA-9qfg-93j9-v244) Thanks to @StevenVBeek for the report.
+- Display single sign-on profile values in administrator user management as text, so values supplied by an identity provider cannot run as page code. [GHSA-j8r5-gr25-g2cj](https://github.com/MikaelKW/nodecast-tv-plus/security/advisories/GHSA-j8r5-gr25-g2cj)
+- Serve proxied provider content only as media, so the media proxies no longer deliver provider-controlled HTML or SVG from the application's address. [GHSA-j425-rc34-2xmc](https://github.com/MikaelKW/nodecast-tv-plus/security/advisories/GHSA-j425-rc34-2xmc)
+- Match single sign-on sign-ins to accounts by provider identity, so a different identity with the same email address can no longer sign in to an existing account. [GHSA-f64v-qm7h-qhmx](https://github.com/MikaelKW/nodecast-tv-plus/security/advisories/GHSA-f64v-qm7h-qhmx)
+- Carry over authenticator-app two-factor authentication when migrating from upstream NodeCast TV v2.2.8, so migrated accounts no longer sign in with their password alone. [GHSA-fg8q-h9hf-9g7x](https://github.com/MikaelKW/nodecast-tv-plus/security/advisories/GHSA-fg8q-h9hf-9g7x)
+- End sessions on the server at sign-out, and sign out other devices after password and second-factor changes, so copied or earlier sessions stop working. [GHSA-938c-vrxx-88cv](https://github.com/MikaelKW/nodecast-tv-plus/security/advisories/GHSA-938c-vrxx-88cv)
+- Count second-step sign-in attempts per sign-in and per account, including restarted and overlapping sign-ins, so codes can no longer be tried beyond the attempt limit. The second step now allows five failed attempts per sign-in and ten per account within 15 minutes, counted across all sign-ins and client addresses. [GHSA-h4pv-hjww-q466](https://github.com/MikaelKW/nodecast-tv-plus/security/advisories/GHSA-h4pv-hjww-q466)
+- Route FFmpeg and FFprobe network access through the application's address checks, so provider redirects and playlist entries can no longer reach unintended local network addresses. [GHSA-q63f-xr3q-87r4](https://github.com/MikaelKW/nodecast-tv-plus/security/advisories/GHSA-q63f-xr3q-87r4)
 
 ### Added
 
