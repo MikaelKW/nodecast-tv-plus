@@ -53,6 +53,14 @@ const baselines = [
         image: 'ghcr.io/mikaelkw/nodecast-tv-plus@sha256:ed38397164f37e9f27a6bda12d46fc4672d765bb98ee98ff4114363581e70419',
         kind: 'plus',
         waitForStartup: true
+    },
+    {
+        version: '2.8.1',
+        // Pin the published multi-platform image index, not a mutable tag.
+        image: 'ghcr.io/mikaelkw/nodecast-tv-plus@sha256:1eef6ffcb387e2c9cd3b4cd778b75f3d24e911edeca7637c33e61168247e4ca9',
+        kind: 'plus',
+        waitForStartup: true,
+        hasManagedSessions: true
     }
 ];
 
@@ -528,11 +536,13 @@ async function runBaseline(baseline) {
         await waitForApplicationReady(plusUrl, 45000);
         console.log(`Plus ${expectedCandidateVersion} is ready; verifying migrated records...`);
 
-        // Sessions from earlier releases cannot be ended on the server, so the
-        // update ends them and every account signs in once.
-        await assert.rejects(request(plusUrl, '/api/auth/me', baselineAuth),
-            /GET \/api\/auth\/me failed: (HTTP 401|Unauthorized)/,
-            'A session from an earlier release must sign in again after the update.');
+        // The one-time reset introduced in Plus 2.8.1 applies to old sessions
+        // only. Every baseline still verifies a fresh sign-in below.
+        if (!baseline.hasManagedSessions) {
+            await assert.rejects(request(plusUrl, '/api/auth/me', baselineAuth),
+                /GET \/api\/auth\/me failed: (HTTP 401|Unauthorized)/,
+                'A session from before managed sessions must sign in again after the update.');
+        }
 
         const login = await request(plusUrl, '/api/auth/login', {
             method: 'POST',
