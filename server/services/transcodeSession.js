@@ -12,6 +12,7 @@
  */
 
 const { spawn } = require('child_process');
+const { spawnMediaTool } = require('./mediaToolNetwork');
 const path = require('path');
 const fs = require('fs').promises;
 const crypto = require('crypto');
@@ -199,7 +200,7 @@ class TranscodeSession extends EventEmitter {
         const args = this.buildFFmpegArgs();
 
         try {
-            const activeProcess = spawn(this.options.ffmpegPath, args, {
+            const activeProcess = spawnMediaTool(this.options.ffmpegPath, args, {
                 cwd: this.dir,
                 windowsHide: true
             });

@@ -163,8 +163,10 @@ async function testServerDisconnect() {
                     return url;
                 }
             };
-            if (name === 'child_process') return {
-                spawn(...args) {
+            // Cancellation only: media-tool-network-test covers the checkpoint
+            // that the production helper inserts.
+            if (name === '../services/mediaToolNetwork') return {
+                spawnMediaTool(...args) {
                     const child = spawn(...args);
                     const closed = new Promise(resolve => child.once('close', resolve));
                     children.push({ child, closed });

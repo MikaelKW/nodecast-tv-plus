@@ -2,7 +2,8 @@
 
 const ALLOWED_MEDIA_PROTOCOLS = new Set(['http:', 'https:']);
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
-const FFMPEG_PROTOCOL_WHITELIST = 'http,https,tcp,tls,crypto,hls';
+// httpproxy carries HTTPS through the media tool network checkpoint.
+const FFMPEG_PROTOCOL_WHITELIST = 'http,https,tcp,tls,crypto,hls,httpproxy';
 
 function validationError(message) {
     const error = new Error(message);

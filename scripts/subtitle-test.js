@@ -42,6 +42,11 @@ assert.equal(complete.includes('-copyts'), false);
 assert.equal(complete.includes('-ss'), false);
 assert.equal(complete.includes('-to'), false);
 assert.equal(valueAfter(complete, '-seekable'), '0');
+for (const args of [windowed, complete]) {
+    assert.equal(args.filter(value => value === '-user_agent').length, 1);
+    assert.equal(valueAfter(args, '-user_agent'), 'NodeCast Test');
+    assert.ok(args.indexOf('-user_agent') < args.indexOf('-i'));
+}
 
 assert.deepEqual(normalizePreferences(), {
     language: '',

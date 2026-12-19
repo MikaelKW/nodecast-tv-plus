@@ -87,9 +87,9 @@ function isStoredMediaUrl(url) {
 }
 
 async function isConfiguredMediaUrl(url, sourceUrls = null) {
-    if (isStoredMediaUrl(url)) return true;
     const configured = sourceUrls || await configuredSourceUrls();
-    return configured.some(sourceUrl => sourceUrl === url || sameOrigin(sourceUrl, url));
+    if (configured.some(sourceUrl => sourceUrl === url || sameOrigin(sourceUrl, url))) return true;
+    return isStoredMediaUrl(url);
 }
 
 async function authorizeMediaUrl(value, {

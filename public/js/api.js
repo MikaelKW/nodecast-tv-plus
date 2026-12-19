@@ -217,10 +217,13 @@ const API = {
         create: (data) => API.request('POST', '/auth/users', data),
         update: (id, data) => API.request('PUT', `/auth/users/${id}`, data),
         delete: (id) => API.request('DELETE', `/auth/users/${id}`),
-        resetTwoFactor: (id, data) => API.request('DELETE', `/auth/2fa/admin/${id}`, data, { redirectOnUnauthorized: false })
+        resetTwoFactor: (id, data) => API.request('DELETE', `/auth/2fa/admin/${id}`, data, { redirectOnUnauthorized: false }),
+        unlinkSso: (id) => API.request('DELETE', `/auth/users/${id}/sso-link`),
+        endSessions: (id) => API.request('POST', `/auth/users/${id}/sessions/end`)
     },
 
     account: {
+        endOtherSessions: () => API.request('POST', '/auth/sessions/end-others'),
         updateSubtitlePreferences: (data) => API.request('PUT', '/auth/me/subtitle-preferences', data),
         updateLiveTvPreferences: (data) => API.request('PUT', '/auth/me/live-tv-preferences', data),
         updateLastLiveChannel: (data) => API.request('PUT', '/auth/me/last-live-channel', data),

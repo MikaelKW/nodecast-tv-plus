@@ -4,6 +4,58 @@ All notable changes to NodeCast TV Plus are documented in this file.
 
 The project follows [Semantic Versioning](https://semver.org/). Historical notes below distinguish upstream development from formal NodeCast TV Plus releases.
 
+## [2.8.1] - 2026-12-17
+
+This maintenance release contains security fixes, adds controls for signing out other devices, carries over authenticator-app two-factor authentication from upstream NodeCast TV v2.2.8, and improves artwork loading, Viewer playback preferences, the Live TV Favourites group and channel switching.
+
+### Security
+
+This release fixes the issues described in the following security advisories. Details will be added after the advisories are published.
+
+- [GHSA-9qfg-93j9-v244](https://github.com/MikaelKW/nodecast-tv-plus/security/advisories/GHSA-9qfg-93j9-v244)
+- [GHSA-j8r5-gr25-g2cj](https://github.com/MikaelKW/nodecast-tv-plus/security/advisories/GHSA-j8r5-gr25-g2cj)
+- [GHSA-j425-rc34-2xmc](https://github.com/MikaelKW/nodecast-tv-plus/security/advisories/GHSA-j425-rc34-2xmc)
+- [GHSA-f64v-qm7h-qhmx](https://github.com/MikaelKW/nodecast-tv-plus/security/advisories/GHSA-f64v-qm7h-qhmx)
+- [GHSA-fg8q-h9hf-9g7x](https://github.com/MikaelKW/nodecast-tv-plus/security/advisories/GHSA-fg8q-h9hf-9g7x)
+- [GHSA-938c-vrxx-88cv](https://github.com/MikaelKW/nodecast-tv-plus/security/advisories/GHSA-938c-vrxx-88cv)
+- [GHSA-h4pv-hjww-q466](https://github.com/MikaelKW/nodecast-tv-plus/security/advisories/GHSA-h4pv-hjww-q466)
+- [GHSA-q63f-xr3q-87r4](https://github.com/MikaelKW/nodecast-tv-plus/security/advisories/GHSA-q63f-xr3q-87r4)
+
+### Added
+
+- Add **Account > Signed-in devices > Sign out other devices**, and **Sign out all devices** for administrators under **Settings > Users > Edit**. Both ask for confirmation, and the sign-in activity log records them as "Signed out everywhere".
+- Add **Unlink single sign-on** for administrators under **Settings > Users > Edit**, for when an identity provider has issued a new identity for a person. Their next single sign-on with the account's verified email address reconnects the account.
+- Carry over authenticator-app two-factor authentication from upstream NodeCast TV v2.2.8 on the first start. Users keep their authenticator app, and their recovery codes stay valid until used. See the [upgrade guide](docs/UPGRADING.md#migrating-from-upstream-nodecast-tv-v228) for the required encryption key.
+
+### Changed
+
+- Signing out ends that device's session on the server. Changing a password or a second factor, or an administrator resetting second factors, signs the account out on every other device; the device that made the change stays signed in.
+- Connect single sign-on to accounts by the identity provider's issuer and subject. An email address connects single sign-on to an existing account only when that account has no single sign-on link and the identity provider marks the address as verified. Accounts that are already linked keep working.
+- FFmpeg and FFprobe reach provider addresses through the application's own address checks, including redirects and HLS playlist entries. `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` in the container environment no longer apply to them.
+- Extend automated migration coverage to the published Plus v2.8.0 baseline ([#670]) and to upstream NodeCast TV v2.2.8, while retaining the earlier baselines.
+- Monitor upstream NodeCast TV releases for migration review ([#646]), run live account-management route tests with `node:test` ([#643]), and update CI workflow dependencies ([#560]).
+
+### Fixed
+
+- Load external Home, Movies and Series artwork, including the series detail cover, through the application's image proxy over HTTPS and reverse-proxy subpaths ([#628], [#661]).
+- Index catalogue image lookups to avoid full catalogue scans. The index is created on existing databases without rewriting catalogue rows ([#624], [#661]).
+- Stop Viewer sessions from requesting administrator-only source status or saving volume to global settings. Viewer volume and mute are remembered per account in the browser ([#629], [#662]).
+- Let the Live TV Favourites group collapse and expand like other groups, including with the bulk controls, and remember the choice ([#634], [#662]).
+- Pass the configured User-Agent to remux once instead of twice ([#626], [#662]).
+- Update the Live TV sidebar highlight immediately when a channel is started from Home ([#663]).
+- Create the first administrator in one database operation, so simultaneous setup requests create exactly one administrator ([#622], [#665]).
+- Release HLS.js before ending the previous transcode session when switching Live TV channels to avoid stale playlist refreshes ([#668]).
+
+### Upgrade notes
+
+- Read the [upgrade, backup and rollback guide](docs/UPGRADING.md) before upgrading. Back up the existing `/app/data` volume and preserve the deployment secrets, including `TOTP_ENCRYPTION_KEY` when authenticator-app 2FA is in use.
+- No manual database migration is required.
+- Every account signs in once after the update, because sessions created before v2.8.1 are not accepted. Passwords, authenticator apps, passkeys and recovery codes are unchanged.
+- Deployments that relied on `HTTP_PROXY`, `HTTPS_PROXY` or `NO_PROXY` for FFmpeg or FFprobe traffic should check playback after upgrading.
+- A local account without a single sign-on link is connected on its first single sign-on after the update only when the identity provider marks its email address as verified. Otherwise that sign-in creates a separate Viewer account. Check the provider's `email_verified` claim before upgrading. With `DISABLE_LOCAL_AUTH=true`, also confirm that a local administrator account with a working password exists, so local sign-in can be enabled temporarily if administrator access is lost.
+- Migrating from upstream NodeCast TV v2.2.8 with authenticator-app 2FA needs `TOTP_ENCRYPTION_KEY` and the upstream encryption key. See the [upgrade guide](docs/UPGRADING.md#migrating-from-upstream-nodecast-tv-v228).
+- To roll back, stop the upgraded container, restore the pre-upgrade data backup and recreate the container with v2.8.0 and the original deployment secrets.
+
 ## [2.8.0] - 2026-12-01
 
 This release adds passkeys, an administrator sign-in activity log and a startup waiting screen, keeps catalogue entries and watch history with matching provider IDs separate, improves mobile playback and Live TV browsing, and includes dependency updates.
@@ -716,4 +768,19 @@ For older published history, see the [upstream NodeCast TV releases](https://git
 [#590]: https://github.com/MikaelKW/nodecast-tv-plus/pull/590
 [#600]: https://github.com/MikaelKW/nodecast-tv-plus/pull/600
 [#605]: https://github.com/MikaelKW/nodecast-tv-plus/pull/605
+[#560]: https://github.com/MikaelKW/nodecast-tv-plus/pull/560
+[#622]: https://github.com/MikaelKW/nodecast-tv-plus/issues/622
+[#624]: https://github.com/MikaelKW/nodecast-tv-plus/issues/624
+[#626]: https://github.com/MikaelKW/nodecast-tv-plus/issues/626
+[#628]: https://github.com/MikaelKW/nodecast-tv-plus/issues/628
+[#629]: https://github.com/MikaelKW/nodecast-tv-plus/issues/629
+[#634]: https://github.com/MikaelKW/nodecast-tv-plus/issues/634
+[#643]: https://github.com/MikaelKW/nodecast-tv-plus/pull/643
+[#646]: https://github.com/MikaelKW/nodecast-tv-plus/pull/646
+[#661]: https://github.com/MikaelKW/nodecast-tv-plus/pull/661
+[#662]: https://github.com/MikaelKW/nodecast-tv-plus/pull/662
+[#663]: https://github.com/MikaelKW/nodecast-tv-plus/pull/663
+[#665]: https://github.com/MikaelKW/nodecast-tv-plus/pull/665
+[#668]: https://github.com/MikaelKW/nodecast-tv-plus/pull/668
+[#670]: https://github.com/MikaelKW/nodecast-tv-plus/pull/670
 [technomancer702/nodecast-tv#172]: https://github.com/technomancer702/nodecast-tv/issues/172
