@@ -43,6 +43,24 @@ if (process.arch === 'x64') {
     capabilities.encoders.push('h264_qsv');
     capabilities.filters.push('scale_qsv');
 }
+if (process.arch === 'arm64') {
+    capabilities.encoders.push('h264_rkmpp');
+    const mppRecord = fs.readFileSync('/usr/share/nodecast-runtime/rockchip-mpp-source.txt', 'utf8');
+    const mppDigest = /^source_sha256=([0-9a-f]{64})$/m.exec(mppRecord)?.[1];
+    const mppRevision = /^revision=([0-9a-f]{40})$/m.exec(mppRecord)?.[1];
+    assert.ok(mppDigest && mppRevision, 'Rockchip MPP source record is incomplete');
+    assert.equal(crypto.createHash('sha256').update(
+        fs.readFileSync(`/usr/share/nodecast-runtime/sources/rockchip-mpp-${mppRevision}.tar.gz`)
+    ).digest('hex'), mppDigest, 'Rockchip MPP corresponding source digest mismatch');
+    assert.match(run('ffmpeg', ['-version']), /--enable-version3/, 'Rockchip MPP requires the GPLv3 build');
+}
+// The primary FFmpeg notice must name the licence of the build actually shipped.
+const ffmpegLicenceVersion = process.arch === 'arm64' ? 3 : 2;
+assert.equal(fs.readFileSync('/usr/share/nodecast-runtime/ffmpeg-license.txt', 'utf8').trim(),
+    `GPL version ${ffmpegLicenceVersion} or later`, 'Unexpected FFmpeg build licence');
+assert.match(fs.readFileSync('/usr/share/nodecast-runtime/COPYING.FFmpeg', 'utf8'),
+    ffmpegLicenceVersion === 3 ? /Version 3, 29 June 2007/ : /Version 2, June 1991/,
+    'COPYING.FFmpeg does not match the FFmpeg build licence');
 for (const [category, names] of Object.entries(capabilities)) {
     const listing = run('ffmpeg', ['-hide_banner', `-${category}`]);
     for (const name of names) assert.match(listing, new RegExp(`\\b${name}\\b`), `Missing ${category}: ${name}`);

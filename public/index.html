@@ -843,7 +843,7 @@
                 <div class="setting-info" style="flex: 1;">
                   <span class="setting-label">Hardware Encoder</span>
                   <span class="setting-hint">Select which GPU encoder to use for transcoding. Auto will use the best
-                    available.</span>
+                    available. Rockchip MPP is used only when selected.</span>
                 </div>
                 <select id="setting-hw-encoder" class="source-select" style="width: auto; min-width: 200px;">
                   <option value="auto">Auto (Recommended)</option>
@@ -851,6 +851,7 @@
                   <option value="amf">AMD AMF</option>
                   <option value="qsv">Intel QuickSync</option>
                   <option value="vaapi">VAAPI (Linux)</option>
+                  <option value="rkmpp">Rockchip MPP (RK35xx)</option>
                   <option value="software">Software (CPU)</option>
                 </select>
               </div>
@@ -1775,7 +1776,7 @@
   <script src="js/pages/SeriesPage.js?v=5"></script>
   <script src="js/components/DiagnosticsPanel.js?v=4"></script>
   <script src="js/components/AuthLogPanel.js?v=6"></script>
-  <script src="js/pages/Settings.js?v=17"></script>
+  <script src="js/pages/Settings.js?v=18"></script>
   <script src="js/passkeys.js?v=2"></script>
   <script src="js/verificationFields.js?v=2"></script>
   <script src="js/pages/Account.js?v=7"></script>
