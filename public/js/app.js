@@ -16,9 +16,9 @@ class App {
 
     initializeComponents() {
         // Initialize components
-        this.player = new VideoPlayer();
+        this.player = new VideoPlayer(this);
         this.channelList = new ChannelList();
-        this.sourceManager = new SourceManager();
+        this.sourceManager = new SourceManager(this);
         this.epgGuide = new EpgGuide();
 
         // Initialize page controllers
@@ -458,6 +458,7 @@ class App {
     }
 
     async logout() {
+        this.sourceManager?.stopSyncStatusPolling();
         const token = localStorage.getItem('authToken');
         const headers = {};
         if (token) headers.Authorization = `Bearer ${token}`;

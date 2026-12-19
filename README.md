@@ -234,6 +234,8 @@ Add optional values on new lines in `.env`, then apply them with:
 docker compose up -d
 ```
 
+Provider requests follow one address policy, including redirects and HLS playlist entries such as variants, segments and keys: public addresses are allowed, while private LAN and loopback addresses are reached only when they belong to a configured source. This applies equally to FFmpeg and FFprobe, which reach the network through an internal checkpoint on the loopback interface. Proxy settings such as `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` in the container environment do not apply to them.
+
 Each installation stores a stable identifier in `/app/data`. This keeps separate NodeCast TV Plus containers on different ports of the same hostname signed in independently. When cloning an existing data volume, set a different stable `NODECAST_INSTANCE_ID` for each clone.
 
 <details>
@@ -292,6 +294,8 @@ APP_ORIGIN=https://tv.example.com
 `APP_ORIGIN` fixes the same-origin check for local sign-in. HLS playlists rewritten by the backend proxy use root-relative URLs, so stream requests inherit the page scheme and work over HTTP and HTTPS alike. For advanced topologies, `TRUST_PROXY` overrides which proxy hops are trusted: `false` disables header trust, a number from 0 to 10 sets the maximum proxy hop count, and a comma-separated subnet list names trusted hops explicitly. The value `true` is rejected and falls back to the default private-network list.
 
 Password and passwordless passkey sign-in use the same address policy, with separate failed-attempt allowances. Forwarded client addresses are used only with an explicit `TRUST_PROXY` configuration that differs from the default private-network list and is not `false` or `0`. An omitted setting or `true` keeps that default connecting-address policy for these limits. IPv4-mapped addresses are normalized to IPv4, and IPv6 addresses in one `/56` share an allowance. A separate password allowance caps failures for one account across clients of the same proxy at 25 per 15 minutes; a successful sign-in does not clear that shared count.
+
+The second sign-in step allows five failed attempts per sign-in and ten per account in 15 minutes, counted across all sign-ins and client addresses. Attempts that are still being checked count toward these allowances, and each sign-in is verified one request at a time. A correct password that still requires a second step does not clear earlier password failures on its own; they are cleared once the second step succeeds, or expire with their period.
 
 For per-client sign-in allowances behind a reverse proxy, configure only verified proxy hops. Prefer a stable proxy address, or a dedicated proxy-only network range if container addresses change on recreation. A general LAN/Docker subnet or a gateway address shared with direct connections is not a proxy-only boundary. This topology requires access to NodeCast's backend port to be restricted to the proxy, and the proxy must replace incoming forwarding headers with the client information it verifies. Trusting a hop count requires the same controlled network path, including any shorter routes. The password account cap is not a replacement for these deployment boundaries. The address that delivered a request in Settings > Logs helps identify the path, but that address alone does not establish that it is safe to trust.
 
@@ -525,7 +529,9 @@ Passkeys are tied to that host name. They cannot be used through an IP address o
 
 Keep both `/app/data` and `TOTP_ENCRYPTION_KEY` in the deployment backup. Passkeys and recovery codes are stored in `/app/data`; recovery codes created before passkey support continue to work, but still need the same `TOTP_ENCRYPTION_KEY`.
 
-An administrator can reset another account's second factors under **Settings > Users**. The reset removes its authenticator app, all passkeys, and all recovery codes, and cancels pending sign-ins for that account. Changing an account's password also cancels its pending sign-ins and any passkey registration or authenticator-app enrollment that was started with the previous password; signed-in sessions are not affected.
+An administrator can reset another account's second factors under **Settings > Users**. The reset removes its authenticator app, all passkeys, and all recovery codes, and cancels pending sign-ins for that account. Changing an account's password also cancels its pending sign-ins and any passkey registration or authenticator-app enrollment that was started with the previous password.
+
+Signing out ends that device's session on the server, so a copied session stops working. Changing a password or a second factor, or an administrator resetting second factors, signs the account out on every other device; the device that made the change stays signed in. **Account > Signed-in devices > Sign out other devices** does the same on request, and an administrator can sign an account out on every device from **Settings > Users > Edit**. Sessions created before v2.8.1 are not accepted after the update, so every account signs in once.
 
 ### Requiring two-factor authentication
 
@@ -558,7 +564,9 @@ The client IP address follows `TRUST_PROXY`: behind a trusted reverse proxy it i
 
 Downgrading from NodeCast TV Plus back to upstream NodeCast TV after Plus has opened the data volume is not supported. Returning to upstream requires restoring the complete backup created before migration.
 
-The current release verifies upgrades from upstream NodeCast TV `v2.1.1` and internal version `2.1.4`, and from NodeCast TV Plus `v2.7.2`. Upgrades from upstream `v2.2.1` and later are outside the verified migration scope for this release. The automated release gate checks that accounts, source configuration, settings, favorites, history, hidden content, and authentication data survive the upgrade.
+The current release verifies upgrades from upstream NodeCast TV `v2.1.1`, internal version `2.1.4` and `v2.2.8`, and from NodeCast TV Plus `v2.8.0`. Other upstream versions after `v2.1.1`, including `v2.2.1`, are outside the verified migration scope for this release. The automated release gate checks that accounts, source configuration, settings, favorites, history, hidden content, and authentication data survive the upgrade.
+
+Authenticator-app two-factor authentication from upstream `v2.2.8` is carried over when NodeCast TV Plus first starts: users keep their authenticator app, and their recovery codes stay valid until used. This needs `TOTP_ENCRYPTION_KEY` in `.env` and the upstream encryption key, which is the `totp.key` file in the existing storage. When upstream used its own `TOTP_ENCRYPTION_KEY` instead, keep that same value as `TOTP_ENCRYPTION_KEY`. An account whose authenticator app cannot be carried over cannot sign in with its password alone: it signs in with one of its recovery codes, or after an administrator resets its two-factor authentication under **Settings > Users**. The server log names such accounts at each start, and each start tries again.
 
 Before migrating:
 

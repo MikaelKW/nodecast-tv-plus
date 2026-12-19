@@ -260,7 +260,7 @@ async function testRequirement(secrets) {
         ],
         nextId: 6
     }, null, 2));
-    const ssoHeaders = { Authorization: `Bearer ${jwt.sign({ id: 3, username: 'SsoViewer', role: 'viewer' }, secrets.jwt, { expiresIn: '1h' })}` };
+    const ssoHeaders = { Authorization: `Bearer ${jwt.sign({ id: 3, username: 'SsoViewer', role: 'viewer', sid: crypto.randomBytes(18).toString('base64url'), authEpoch: 0 }, secrets.jwt, { expiresIn: '1h' })}` };
 
     let server;
     try {

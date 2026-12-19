@@ -12,6 +12,7 @@ test.beforeEach(async ({ page }) => {
         </div>`
     }));
     await page.goto('/guide-playback-harness');
+    await page.addScriptTag({ path: path.join(__dirname, '../../public/js/htmlEscape.js') });
     await page.addScriptTag({
         path: path.join(__dirname, '../../public/js/components/EpgGuide.js')
     });

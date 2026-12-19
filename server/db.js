@@ -588,8 +588,23 @@ function hasTotpFactor(user) {
   return Boolean(user?.totp?.enabled && user.totp.encryptedSecret);
 }
 
+// NodeCast TV 2.2.8 stores an authenticator app directly on the account
+// (totpEnabled, totpSecret, totpLastStep, totpPendingSecret) and its recovery
+// codes as a plain list in recoveryCodes. Startup carries such a record over
+// to this format. Until then it still counts as a second factor, so the
+// password alone never completes sign-in.
+const UPSTREAM_TOTP_FIELDS = ['totpEnabled', 'totpSecret', 'totpLastStep', 'totpPendingSecret'];
+
+function hasUpstreamTotp(user) {
+  return user?.totpEnabled === true && !hasTotpFactor(user);
+}
+
+function removeUpstreamTotp(user) {
+  for (const field of UPSTREAM_TOTP_FIELDS) delete user[field];
+}
+
 function hasSecondFactor(user) {
-  return hasTotpFactor(user) || userPasskeys(user).length > 0;
+  return hasTotpFactor(user) || userPasskeys(user).length > 0 || hasUpstreamTotp(user);
 }
 
 // Recovery codes were originally stored inside the TOTP record. They are now
@@ -597,11 +612,18 @@ function hasSecondFactor(user) {
 // on the next security change, so upgrading needs no manual migration.
 function recoveryCodeHashes(user) {
   if (Array.isArray(user?.recoveryCodes?.hashes)) return user.recoveryCodes.hashes;
+  if (Array.isArray(user?.recoveryCodes)) return user.recoveryCodes.filter(hash => typeof hash === 'string' && hash);
   if (Array.isArray(user?.totp?.recoveryCodeHashes)) return user.totp.recoveryCodeHashes;
   return [];
 }
 
 function migrateLegacyRecoveryCodes(user) {
+  if (Array.isArray(user.recoveryCodes)) {
+    // NodeCast TV 2.2.8 marks a used code by replacing it with null.
+    const hashes = user.recoveryCodes.filter(hash => typeof hash === 'string' && hash);
+    if (hashes.length) user.recoveryCodes = { hashes, createdAt: new Date().toISOString() };
+    else delete user.recoveryCodes;
+  }
   if (!user.totp || !Object.hasOwn(user.totp, 'recoveryCodeHashes')) return;
   if (!Array.isArray(user.recoveryCodes?.hashes)) {
     user.recoveryCodes = {
@@ -623,19 +645,73 @@ function removeOrphanedRecoveryCodes(user) {
 }
 
 // Pending sign-in, re-authentication and registration challenges record this
-// value and are rejected once it changes.
+// value and are rejected once it changes. Signed-in sessions record it too, so
+// advancing it ends every session of the account.
 function advanceAuthEpoch(user) {
   user.authEpoch = (Number(user.authEpoch) || 0) + 1;
+  // Older sessions are rejected by their epoch now, so neither list is needed.
+  delete user.endedSessions;
+  delete user.renewedSessions;
 }
 
 function authEpoch(user) {
   return Number(user?.authEpoch) || 0;
 }
 
+// A signed-in session is a token carrying the account ID, a random session ID
+// and the epoch it was issued under. It stays valid only while:
+// - the account still exists,
+// - its epoch is the account's current epoch, and
+// - its session ID has not been ended by signing out on that device.
+// The device that makes a security change receives a renewed token. Its
+// previous token is accepted for a short grace period, so requests already in
+// flight from that device do not sign it out.
+const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{16,64}$/;
+// Ended session IDs are kept for longer than any token issued before the
+// sign-out can remain valid.
+const ENDED_SESSION_RETENTION_MS = 25 * 60 * 60 * 1000;
+const SESSION_RENEWAL_GRACE_MS = 30 * 1000;
+const MAX_SESSION_ENTRIES = 500;
+
+function activeSessionEntries(entries, now) {
+  if (!Array.isArray(entries)) return [];
+  return entries.filter(entry => entry && typeof entry.sid === 'string' && Number(entry.until) > now);
+}
+
+function validSessionClaims(session) {
+  return Boolean(session)
+    && typeof session.sid === 'string'
+    && SESSION_ID_PATTERN.test(session.sid)
+    && Number.isSafeInteger(session.authEpoch)
+    && session.authEpoch >= 0;
+}
+
+function isSessionCurrent(user, session, now = Date.now()) {
+  if (!user || !validSessionClaims(session)) return false;
+  if (activeSessionEntries(user.endedSessions, now).some(entry => entry.sid === session.sid)) return false;
+  if (session.authEpoch === authEpoch(user)) return true;
+  return activeSessionEntries(user.renewedSessions, now)
+    .some(entry => entry.sid === session.sid && entry.authEpoch === session.authEpoch);
+}
+
+function appendSessionEntry(entries, entry, now) {
+  const active = activeSessionEntries(entries, now);
+  active.push(entry);
+  // Entries only come from valid sessions, which are limited by sign-in
+  // allowances. The cap keeps a damaged or unusual record bounded.
+  return active.slice(-MAX_SESSION_ENTRIES);
+}
+
+function findUserIndex(db, id) {
+  const userIndex = db.users?.findIndex(u => u.id === parseInt(id));
+  if (userIndex === -1 || userIndex === undefined) throw new Error('User not found');
+  return userIndex;
+}
+
 // Re-entering the password authorizes pending steps such as adding a passkey,
 // enrolling an authenticator app or a protected change. Replacing the
 // password voids those steps, so someone who only knew the previous password
-// cannot complete them. Signed-in sessions are not affected.
+// cannot complete them. It also ends the account's signed-in sessions.
 function replacePasswordHash(user, passwordHash) {
   if (user.passwordHash === passwordHash) return;
   user.passwordHash = passwordHash;
@@ -689,7 +765,8 @@ function assertTotpRemovable(user, settings, enforceable) {
 }
 
 function assertPasskeyRemovable(user, credentialId, settings, enforceable) {
-  const remainsProtected = userPasskeys(user).some(passkey => passkey.id !== credentialId) || hasTotpFactor(user);
+  const remainsProtected = userPasskeys(user).some(passkey => passkey.id !== credentialId)
+    || hasTotpFactor(user) || hasUpstreamTotp(user);
   requireRemainingFactor(user, settings, remainsProtected, enforceable, 'passkey');
 }
 
@@ -743,6 +820,34 @@ function mutateUserSecurity(id, mutator) {
   });
 }
 
+function insertUser(db, userData) {
+  const usernameKey = getUsernameKey(userData.username);
+  if (db.users.some(u => getUsernameKey(u.username) === usernameKey)) {
+    throw createUsernameConflictError();
+  }
+
+  const newUser = {
+    id: db.nextId++,
+    username: userData.username,
+    // For OIDC users, passwordHash is optional.
+    passwordHash: userData.passwordHash || null,
+    role: userData.role || 'viewer',
+    oidcId: userData.oidcId || null,
+    oidcIssuer: userData.oidcIssuer || null,
+    email: userData.email || null,
+    subtitlePreferences: normalizePreferences(userData.subtitlePreferences),
+    liveTvPreferences: normalizeLiveTvPreferences(userData.liveTvPreferences),
+    lastLiveChannel: normalizeLastLiveChannel(userData.lastLiveChannel),
+    createdAt: new Date().toISOString()
+  };
+  // Only accounts created with this marker are offered MFA onboarding.
+  // Accounts stored before the marker existed are treated as handled.
+  if (userData.mfaOnboardingPending === true) newUser.mfaOnboardingPending = true;
+
+  db.users.push(newUser);
+  return toPublicUser(newUser);
+}
+
 // User operations
 const users = {
   toPublic: toPublicUser,
@@ -772,42 +877,78 @@ const users = {
     return matches.find(u => u.username === username);
   },
 
-  async getByOidcId(oidcId) {
-    const db = await loadDb();
-    return db.users?.find(u => u.oidcId === oidcId);
+  // Finds or creates the account for a completed single sign-on. Accounts
+  // are matched by the provider's subject together with its issuer. An email
+  // address can only claim an account that has no single sign-on link, and
+  // only when the provider states that the address is verified. The lookup,
+  // the link and any new account are one queued change, so overlapping
+  // sign-ins cannot claim the same account twice.
+  async resolveOidcSignIn({ issuer, subject, email, emailVerified, username }) {
+    if (typeof issuer !== 'string' || !issuer || typeof subject !== 'string' || !subject) {
+      throw new TypeError('A single sign-on issuer and subject are required.');
+    }
+    return mutateDb(db => {
+      db.users ||= [];
+      const linked = db.users.filter(u => u.oidcId === subject);
+      const sameIssuer = linked.find(u => u.oidcIssuer === issuer);
+      if (sameIssuer) return { changed: false, result: sameIssuer };
+
+      // Links stored before the issuer was recorded adopt it on their next
+      // sign-in with the same subject.
+      const legacy = linked.find(u => !u.oidcIssuer);
+      if (legacy) {
+        legacy.oidcIssuer = issuer;
+        legacy.updatedAt = new Date().toISOString();
+        return { result: legacy };
+      }
+
+      const address = typeof email === 'string' ? email : null;
+      if (address && emailVerified === true) {
+        const unlinked = db.users.filter(u => !u.oidcId && u.email === address);
+        if (unlinked.length === 1) {
+          const [user] = unlinked;
+          user.oidcId = subject;
+          user.oidcIssuer = issuer;
+          user.updatedAt = new Date().toISOString();
+          return { result: user };
+        }
+      }
+
+      const created = insertUser(db, {
+        username,
+        role: 'viewer',
+        oidcId: subject,
+        oidcIssuer: issuer,
+        email: address
+      });
+      return { result: db.users.find(u => u.id === created.id) };
+    });
   },
 
-  async getByEmail(email) {
-    const db = await loadDb();
-    return db.users?.find(u => u.email === email);
+  // Removes an account's single sign-on link. The account and its email
+  // address are kept, so the next sign-in with that verified address links
+  // the account again.
+  async unlinkOidc(id) {
+    return mutateDb(db => {
+      const user = db.users?.find(u => u.id === parseInt(id));
+      if (!user) throw new Error('User not found');
+      if (!user.oidcId) return { changed: false, result: { unlinked: false, user: toPublicUser(user) } };
+      user.oidcId = null;
+      user.oidcIssuer = null;
+      user.updatedAt = new Date().toISOString();
+      return { result: { unlinked: true, user: toPublicUser(user) } };
+    });
   },
 
   async create(userData) {
+    return mutateDb(db => ({ result: insertUser(db, userData) }));
+  },
+
+  async createFirstAdmin(userData) {
     return mutateDb(db => {
-      const usernameKey = getUsernameKey(userData.username);
-      if (db.users.some(u => getUsernameKey(u.username) === usernameKey)) {
-        throw createUsernameConflictError();
-      }
-
-      const newUser = {
-        id: db.nextId++,
-        username: userData.username,
-        // For OIDC users, passwordHash is optional.
-        passwordHash: userData.passwordHash || null,
-        role: userData.role || 'viewer',
-        oidcId: userData.oidcId || null,
-        email: userData.email || null,
-        subtitlePreferences: normalizePreferences(userData.subtitlePreferences),
-        liveTvPreferences: normalizeLiveTvPreferences(userData.liveTvPreferences),
-        lastLiveChannel: normalizeLastLiveChannel(userData.lastLiveChannel),
-        createdAt: new Date().toISOString()
-      };
-      // Only accounts created with this marker are offered MFA onboarding.
-      // Accounts stored before the marker existed are treated as handled.
-      if (userData.mfaOnboardingPending === true) newUser.mfaOnboardingPending = true;
-
-      db.users.push(newUser);
-      return { result: toPublicUser(newUser) };
+      // Check the current queued snapshot, not the earlier setup-page read.
+      if (db.users.length > 0) return { changed: false, result: null };
+      return { result: insertUser(db, { ...userData, role: 'admin' }) };
     });
   },
 
@@ -908,6 +1049,8 @@ const users = {
         lastUsedStep
       };
       delete user.totpPending;
+      // A new authenticator app replaces one that could not be carried over.
+      removeUpstreamTotp(user);
       const recoveryCodesIssued = setRecoveryCodesIfMissing(user, recoveryCodeHashes);
       advanceAuthEpoch(user);
       return { result: { recoveryCodesIssued } };
@@ -962,10 +1105,11 @@ const users = {
   async disableTotp(id, { expectedAuthEpoch, requirementEnforceable = false } = {}) {
     return mutateUserSecurity(id, (user, db) => {
       requireVerifiedAuthEpoch(user, expectedAuthEpoch);
-      if (!user.totp && !user.totpPending) return { changed: false, result: false };
+      if (!user.totp && !user.totpPending && !hasUpstreamTotp(user)) return { changed: false, result: false };
       assertTotpRemovable(user, db.settings, requirementEnforceable);
       delete user.totp;
       delete user.totpPending;
+      removeUpstreamTotp(user);
       removeOrphanedRecoveryCodes(user);
       advanceAuthEpoch(user);
       return { result: { secondFactorEnabled: hasSecondFactor(user) } };
@@ -985,8 +1129,109 @@ const users = {
       delete user.totpPending;
       delete user.passkeys;
       delete user.recoveryCodes;
+      removeUpstreamTotp(user);
       advanceAuthEpoch(user);
       return { result: true };
+    });
+  },
+
+  /**
+   * End one signed-in session, as when signing out on that device. Returns
+   * false when the session had already ended or the account no longer exists.
+   */
+  async endSession(id, session, now = Date.now()) {
+    return mutateDb(db => {
+      const user = db.users?.find(u => u.id === parseInt(id));
+      if (!user || !isSessionCurrent(user, session, now)) return { changed: false, result: false };
+      user.endedSessions = appendSessionEntry(
+        user.endedSessions,
+        { sid: session.sid, until: now + ENDED_SESSION_RETENTION_MS },
+        now
+      );
+      if (Array.isArray(user.renewedSessions)) {
+        user.renewedSessions = activeSessionEntries(user.renewedSessions, now)
+          .filter(entry => entry.sid !== session.sid);
+      }
+      return { result: true };
+    });
+  },
+
+  /** End every signed-in session of the account. */
+  async endAllSessions(id) {
+    return mutateUserSecurity(id, user => {
+      advanceAuthEpoch(user);
+      return { result: toPublicUser(user) };
+    });
+  },
+
+  /**
+   * Keep the session that made a security change signed in. Its change must
+   * be the only one since the session's epoch, so a session that another
+   * change or "sign out everywhere" ended in the meantime is not renewed.
+   * Returns { renewed, user } for a session that stays signed in, or null.
+   */
+  async renewSession(id, session, now = Date.now()) {
+    return mutateDb(db => {
+      const user = db.users[findUserIndex(db, id)];
+      if (!validSessionClaims(session)) return { changed: false, result: null };
+      if (activeSessionEntries(user.endedSessions, now).some(entry => entry.sid === session.sid)) {
+        return { changed: false, result: null };
+      }
+      const current = authEpoch(user);
+      if (current === session.authEpoch) return { changed: false, result: { renewed: false, user } };
+      if (current !== session.authEpoch + 1) return { changed: false, result: null };
+      user.renewedSessions = appendSessionEntry(
+        user.renewedSessions,
+        { sid: session.sid, authEpoch: session.authEpoch, until: now + SESSION_RENEWAL_GRACE_MS },
+        now
+      );
+      return { result: { renewed: true, user } };
+    });
+  },
+
+  /**
+   * Carry over authenticator apps stored by NodeCast TV 2.2.8, and move its
+   * recovery code lists to this format. `convert` receives each account with
+   * such an authenticator app and returns { encryptedSecret } or { reason }.
+   * A record that cannot be carried over stays in place: the account keeps
+   * requiring a second step, and the next start tries again.
+   */
+  async carryOverUpstreamTotp(convert) {
+    const needsWork = user => hasUpstreamTotp(user) || Array.isArray(user.recoveryCodes);
+    const current = await loadDb();
+    if (!(current.users || []).some(needsWork)) return [];
+
+    return mutateDb(db => {
+      const outcomes = [];
+      const now = new Date().toISOString();
+      for (const user of db.users || []) {
+        if (!needsWork(user)) continue;
+        migrateLegacyRecoveryCodes(user);
+        if (hasUpstreamTotp(user)) {
+          const converted = convert(user) || {};
+          if (converted.encryptedSecret) {
+            user.totp = {
+              enabled: true,
+              encryptedSecret: converted.encryptedSecret,
+              enabledAt: now,
+              // Codes already used before the update stay used.
+              lastUsedStep: Number.isSafeInteger(user.totpLastStep) ? user.totpLastStep : null
+            };
+            removeUpstreamTotp(user);
+            outcomes.push({ id: user.id, username: user.username, carriedOver: true });
+          } else {
+            outcomes.push({
+              id: user.id,
+              username: user.username,
+              carriedOver: false,
+              reason: converted.reason || 'invalid_record'
+            });
+          }
+        }
+        removeOrphanedRecoveryCodes(user);
+        user.updatedAt = now;
+      }
+      return { result: outcomes };
     });
   },
 
@@ -1094,6 +1339,7 @@ const users = {
 };
 
 module.exports = {
+  dataDir,
   loadDb,
   checkHealth,
   mutateDb,
@@ -1112,8 +1358,10 @@ module.exports = {
     assertPasskeyRemovable,
     assertTotpRemovable,
     authEpoch,
+    isSessionCurrent,
     hasSecondFactor,
     hasTotpFactor,
+    hasUpstreamTotp,
     recoveryCodeHashes,
     replacePasswordHash,
     userPasskeys

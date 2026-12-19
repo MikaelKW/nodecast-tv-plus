@@ -2,6 +2,7 @@ const { rateLimit } = require('express-rate-limit');
 const auth = require('../auth');
 const twoFactorAuth = require('../services/twoFactorAuth');
 const {
+    beginAttempts,
     passwordIdentityLimiter,
     twoFactorLimiter
 } = require('../services/authRateLimiter');
@@ -30,12 +31,27 @@ function createSecurityRequestLimiter() {
     });
 }
 
+function rejectAttempt(res, retryAfterMs) {
+    res.set('Retry-After', String(Math.max(1, Math.ceil(retryAfterMs / 1000))));
+    res.status(429).json({ error: 'Too many authentication attempts. Try again later.' });
+}
+
 function enforceLimiter(res, limiter, key) {
     const state = limiter.check(key);
     if (state.allowed) return true;
-    res.set('Retry-After', String(Math.max(1, Math.ceil(state.retryAfterMs / 1000))));
-    res.status(429).json({ error: 'Too many authentication attempts. Try again later.' });
+    rejectAttempt(res, state.retryAfterMs);
     return false;
+}
+
+/**
+ * Reserve an attempt before checking a credential. Returns the reservation,
+ * whose finish({ failed }) must be called once, or null after answering 429.
+ */
+function startAttempt(res, reservations) {
+    const attempt = beginAttempts(reservations);
+    if (attempt.allowed) return attempt;
+    rejectAttempt(res, attempt.retryAfterMs);
+    return null;
 }
 
 function respondError(res, error, fallback) {
@@ -48,9 +64,15 @@ function respondError(res, error, fallback) {
 
 async function verifyPasswordReauthentication(req, res, user) {
     const key = `reauth:${user.id}`;
-    if (!enforceLimiter(res, passwordIdentityLimiter, key)) return false;
-    if (!user.passwordHash || !await auth.verifyPassword(String(req.body.password || ''), user.passwordHash)) {
-        passwordIdentityLimiter.recordFailure(key);
+    const attempt = startAttempt(res, [[passwordIdentityLimiter, key]]);
+    if (!attempt) return false;
+    let valid = false;
+    try {
+        valid = Boolean(user.passwordHash && await auth.verifyPassword(String(req.body.password || ''), user.passwordHash));
+    } finally {
+        attempt.finish({ failed: !valid });
+    }
+    if (!valid) {
         res.status(401).json({ error: 'Password verification failed.' });
         return false;
     }
@@ -66,21 +88,26 @@ async function verifyPasswordReauthentication(req, res, user) {
 async function verifyExistingFactor(req, res, user) {
     if (!twoFactorAuth.hasSecondFactor(user)) return true;
     const key = `factor:${user.id}`;
-    if (!enforceLimiter(res, twoFactorLimiter, key)) return false;
+    const attempt = startAttempt(res, [[twoFactorLimiter, key]]);
+    if (!attempt) return false;
 
     let challengeId = null;
     if (req.body.credentialType === 'passkey' && req.session) {
         challengeId = req.session.passkeyReauthChallengeId || null;
         delete req.session.passkeyReauthChallengeId;
     }
-    const valid = await twoFactorAuth.verifyCredential(user, {
-        type: req.body.credentialType,
-        credential: req.body.credential,
-        challengeId,
-        purpose: REAUTH_PASSKEY_PURPOSE
-    });
+    let valid = false;
+    try {
+        valid = await twoFactorAuth.verifyCredential(user, {
+            type: req.body.credentialType,
+            credential: req.body.credential,
+            challengeId,
+            purpose: REAUTH_PASSKEY_PURPOSE
+        });
+    } finally {
+        attempt.finish({ failed: !valid });
+    }
     if (!valid) {
-        twoFactorLimiter.recordFailure(key);
         res.status(401).json({ error: 'Two-factor verification failed.' });
         return false;
     }
@@ -93,6 +120,7 @@ module.exports = {
     createSecurityRequestLimiter,
     enforceLimiter,
     noStore,
+    startAttempt,
     respondError,
     verifyExistingFactor,
     verifyPasswordReauthentication

@@ -4,7 +4,8 @@
  */
 
 class SourceManager {
-    constructor() {
+    constructor(app) {
+        this.app = app;
         this.xtreamList = document.getElementById('xtream-list');
         this.m3uList = document.getElementById('m3u-list');
         this.epgList = document.getElementById('epg-list');
@@ -122,12 +123,12 @@ class SourceManager {
         const icons = { xtream: Icons.live, m3u: Icons.guide, epg: Icons.series };
 
         container.innerHTML = sources.map(source => `
-      <div class="source-item ${source.enabled ? '' : 'disabled'}" data-id="${source.id}">
+      <div class="source-item ${source.enabled ? '' : 'disabled'}" data-id="${this.escapeHtml(source.id)}">
         <span class="source-icon">${icons[type]}</span>
         <div class="source-info">
-          <div class="source-name">${source.name}</div>
-          <div class="source-url">${source.url}</div>
-          ${type !== 'epg' ? `<div class="source-visibility-summary">Shown in: ${this.getSourceVisibilityLabels(source, type).join(', ') || 'Nowhere'}</div>` : ''}
+          <div class="source-name">${this.escapeHtml(source.name)}</div>
+          <div class="source-url">${this.escapeHtml(source.url)}</div>
+          ${type !== 'epg' ? `<div class="source-visibility-summary">Shown in: ${this.escapeHtml(this.getSourceVisibilityLabels(source, type).join(', ') || 'Nowhere')}</div>` : ''}
           ${type === 'xtream' ? '<div class="source-account" aria-live="polite" hidden></div>' : ''}
           <div class="source-sync-status" role="status" aria-live="polite"></div>
         </div>
@@ -499,7 +500,7 @@ class SourceManager {
         const nameField = `
       <div class="form-group">
         <label for="source-name">Name</label>
-        <input type="text" id="source-name" class="form-input" placeholder="My Source" value="${source.name || ''}">
+        <input type="text" id="source-name" class="form-input" placeholder="My Source" value="${this.escapeHtml(source.name || '')}">
       </div>
     `;
 
@@ -508,7 +509,7 @@ class SourceManager {
         <label for="source-url">${type === 'xtream' ? 'Server URL' : 'URL'}</label>
         <input type="text" id="source-url" class="form-input" 
                placeholder="${type === 'xtream' ? 'http://server.com:port' : 'https://example.com/playlist.m3u'}" 
-               value="${source.url || ''}">
+               value="${this.escapeHtml(source.url || '')}">
       </div>
     `;
 
@@ -541,12 +542,12 @@ class SourceManager {
         ${urlField}
         <div class="form-group">
           <label for="source-username">Username</label>
-          <input type="text" id="source-username" class="form-input" value="${source.username || ''}">
+          <input type="text" id="source-username" class="form-input" value="${this.escapeHtml(source.username || '')}">
         </div>
         <div class="form-group">
           <label for="source-password">Password</label>
           <input type="password" id="source-password" class="form-input" 
-                 value="${source.password && source.password !== '********' && !source.password.includes('•') ? source.password : ''}">
+                 value="${this.escapeHtml(source.password && source.password !== '********' && !source.password.includes('•') ? source.password : '')}">
         </div>
         ${visibilityFields}
       `;
@@ -1005,7 +1006,7 @@ class SourceManager {
             select.innerHTML = '<option value="">Select a source...</option>';
 
             sources.filter(s => s.type === 'xtream' || s.type === 'm3u').forEach(source => {
-                select.innerHTML += `<option value="${source.id}">${source.name} (${source.type})</option>`;
+                select.innerHTML += `<option value="${this.escapeHtml(source.id)}">${this.escapeHtml(source.name)} (${this.escapeHtml(source.type)})</option>`;
             });
         } catch (err) {
             console.error('Error loading content sources:', err);
@@ -1159,7 +1160,7 @@ class SourceManager {
         }
         if (this.contentLoadMessage) {
             const style = this.contentLoadMessage.isError ? ' style="color: var(--color-error);"' : '';
-            this.contentTree.innerHTML = `<p class="hint"${style}>${this.contentLoadMessage.text}</p>`;
+            this.contentTree.innerHTML = `<p class="hint"${style}>${this.escapeHtml(this.contentLoadMessage.text)}</p>`;
             this.updateFilteredActionState();
             return;
         }
@@ -1229,9 +1230,9 @@ class SourceManager {
                 return `
                     <label class="checkbox-label channel-item" title="${this.escapeHtml(item.name)}">
                         <input type="checkbox" class="channel-checkbox" 
-                               data-type="${item.type}" 
-                               data-id="${item.id}" 
-                               data-source-id="${this.treeData.sourceId}" 
+                               data-type="${this.escapeHtml(item.type)}" 
+                               data-id="${this.escapeHtml(item.id)}" 
+                               data-source-id="${this.escapeHtml(this.treeData.sourceId)}" 
                                ${!itemHidden ? 'checked' : ''}>
                         <span class="channel-name">${this.escapeHtml(item.name)}</span>
                     </label>`;
@@ -1247,11 +1248,11 @@ class SourceManager {
                         <input type="checkbox" class="group-checkbox" 
                                data-type="group" 
                                data-id="${this.escapeHtml(group.name)}" 
-                               data-source-id="${this.treeData.sourceId}" 
+                               data-source-id="${this.escapeHtml(this.treeData.sourceId)}" 
                                data-indeterminate="${visibilityState.indeterminate}"
                                aria-checked="${visibilityState.indeterminate ? 'mixed' : visibilityState.checked}"
                                ${visibilityState.checked ? 'checked' : ''}>
-                        <span class="group-name">${this.escapeHtml(group.name)} (${group.items.length})</span>
+                        <span class="group-name">${this.escapeHtml(group.name)} (${this.escapeHtml(group.items.length)})</span>
                     </label>
                 </div>
                 ${itemsHtml}
@@ -1260,13 +1261,7 @@ class SourceManager {
     }
 
     escapeHtml(text) {
-        if (!text) return '';
-        return String(text)
-            .replace(/&/g, "&amp;")
-            .replace(/</g, "&lt;")
-            .replace(/>/g, "&gt;")
-            .replace(/"/g, "&quot;")
-            .replace(/'/g, "&#039;");
+        return escapeHtml(text);
     }
 
     /**
@@ -1822,18 +1817,31 @@ class SourceManager {
     /**
      * Poll sync status periodically
      */
+    stopSyncStatusPolling() {
+        this.syncPollGeneration = (this.syncPollGeneration || 0) + 1;
+        clearTimeout(this.syncPollTimeout);
+        this.syncPollTimeout = null;
+    }
+
     async pollSyncStatus() {
+        this.stopSyncStatusPolling();
+        const generation = this.syncPollGeneration;
+        const isCurrent = () => this.app?.currentUser?.role === 'admin'
+            && this.syncPollGeneration === generation;
+        if (!isCurrent()) return;
         const poll = async () => {
+            if (!isCurrent()) return;
+            this.syncPollTimeout = null;
             try {
                 const statuses = await API.sources.getStatus();
-                this.updateSyncStatus(statuses);
+                if (isCurrent()) this.updateSyncStatus(statuses);
             } catch (err) {
-                console.warn('Error polling sync status:', err);
+                if (isCurrent()) console.warn('Error polling sync status:', err);
             }
             // Poll every 3 seconds
-            this.syncPollTimeout = setTimeout(poll, 3000);
+            if (isCurrent()) this.syncPollTimeout = setTimeout(poll, 3000);
         };
-        poll();
+        return poll();
     }
 
     /**

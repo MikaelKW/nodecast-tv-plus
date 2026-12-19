@@ -24,6 +24,15 @@ function availableMethods(user) {
     return methods;
 }
 
+/** Why an account that requires a second step has no usable method. */
+function unavailableMessage(user) {
+    if (db.userSecurity.hasUpstreamTotp(user)) {
+        return 'The two-factor authentication of this account from NodeCast TV could not be carried over. '
+            + 'An administrator can reset it under Settings > Users.';
+    }
+    return 'Two-factor authentication is temporarily unavailable.';
+}
+
 function regenerateSession(req) {
     return new Promise((resolve, reject) => {
         req.session.regenerate(error => error ? reject(error) : resolve());
@@ -38,9 +47,11 @@ function saveSession(req) {
 
 /**
  * Start the second sign-in step. `firstFactor` ('password' or 'sso') and
- * `flowId` link both steps in the authentication audit log.
+ * `flowId` link both steps in the authentication audit log. For a password
+ * first step, `passwordLimitKeys` names the password failure allowances that
+ * a completed sign-in clears.
  */
-async function beginChallenge(req, user, { firstFactor = 'password', flowId = null } = {}) {
+async function beginChallenge(req, user, { firstFactor = 'password', flowId = null, passwordLimitKeys = null } = {}) {
     await regenerateSession(req);
     req.session.twoFactorChallenge = {
         challengeId: crypto.randomBytes(24).toString('base64url'),
@@ -48,7 +59,8 @@ async function beginChallenge(req, user, { firstFactor = 'password', flowId = nu
         authEpoch: authEpoch(user),
         expiresAt: Date.now() + CHALLENGE_TTL_MS,
         firstFactor: firstFactor === 'sso' ? 'sso' : 'password',
-        flowId: typeof flowId === 'string' ? flowId : null
+        flowId: typeof flowId === 'string' ? flowId : null,
+        passwordLimitKeys: firstFactor === 'sso' ? null : passwordLimitKeys
     };
     await saveSession(req);
 }
@@ -74,6 +86,36 @@ async function clearChallenge(req) {
     await regenerateSession(req);
 }
 
+// Challenges with a verification in progress, or already used to sign in.
+// Concurrent requests carry independent copies of the session, so the claim
+// is kept in process memory, keyed by the random challenge identifier.
+const challengeClaims = new Map();
+
+function pruneChallengeClaims(now) {
+    for (const [challengeId, claim] of challengeClaims) {
+        if (claim.expiresAt <= now) challengeClaims.delete(challengeId);
+    }
+}
+
+/**
+ * Claim a challenge for one verification at a time. Returns false while
+ * another verification of the same challenge is in progress, or once the
+ * challenge has completed a sign-in.
+ */
+function claimChallenge(challenge, now = Date.now()) {
+    pruneChallengeClaims(now);
+    if (!challenge?.challengeId || challengeClaims.has(challenge.challengeId)) return false;
+    challengeClaims.set(challenge.challengeId, {
+        expiresAt: Math.max(Number(challenge.expiresAt) || 0, now + CHALLENGE_TTL_MS)
+    });
+    return true;
+}
+
+/** Release a claim after a failed attempt; a successful one stays consumed. */
+function settleChallengeClaim(challenge, { consumed }) {
+    if (!consumed && challenge?.challengeId) challengeClaims.delete(challenge.challengeId);
+}
+
 async function verifyPasskeyCredential(user, credential, challengeId, purpose) {
     const response = passkeyService.parseCredentialResponse(credential, 'authentication');
     const pending = passkeyService.consumeChallenge(challengeId, purpose);
@@ -96,7 +138,7 @@ async function verifyCredential(user, { type = 'totp', credential, challengeId =
     if (!hasSecondFactor(user)) return false;
 
     if (type === 'recovery') {
-        const matchingHash = recoveryCodes.findRecoveryCodeHash(recoveryCodeHashes(user), credential);
+        const matchingHash = await recoveryCodes.matchRecoveryCodeHash(recoveryCodeHashes(user), credential);
         return matchingHash ? db.users.consumeRecoveryCode(user.id, matchingHash) : false;
     }
 
@@ -114,8 +156,11 @@ module.exports = {
     availableMethods,
     beginChallenge,
     challengeMatchesUser,
+    claimChallenge,
     clearChallenge,
     getChallenge,
+    settleChallengeClaim,
+    unavailableMessage,
     hasEnabledTotp,
     hasSecondFactor,
     recoveryCodesRemaining,

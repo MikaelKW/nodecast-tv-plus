@@ -4,7 +4,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
-const { testProductionUserRoutes } = require('./helpers/productionUserRoutes');
+const { testProductionFirstAdmin, testProductionUserRoutes } = require('./helpers/productionUserRoutes');
 
 test('Administrator preservation and live account management', { timeout: 90000 }, async context => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'nodecast-user-management-'));
@@ -34,6 +34,30 @@ test('Administrator preservation and live account management', { timeout: 90000 
         assert.equal(rejected[0].reason.code, 'LAST_ADMIN');
     }
     try {
+        await context.test('first administrator creation checks the queued account snapshot', async () => {
+            const candidates = Array.from({ length: 8 }, (_, index) => ({
+                username: `FirstAdmin${index}`, passwordHash: crypto.randomBytes(32).toString('hex'), role: 'viewer'
+            }));
+            const results = await Promise.all(candidates.map(candidate => db.users.createFirstAdmin(candidate)));
+            const created = results.filter(Boolean);
+            assert.equal(created.length, 1);
+            assert.equal(created[0].role, 'admin', 'First-run setup always creates an administrator');
+            assert.equal(Object.hasOwn(created[0], 'passwordHash'), false);
+            const persisted = JSON.parse(await fs.readFile(path.join(directory, 'db.json'), 'utf8'));
+            assert.equal(persisted.users.length, 1);
+            assert.equal(persisted.users[0].id, created[0].id);
+            assert.equal(persisted.users[0].passwordHash,
+                candidates.find(candidate => candidate.username === created[0].username).passwordHash);
+            const before = await fs.readFile(path.join(directory, 'db.json'), 'utf8');
+            assert.equal(await db.users.createFirstAdmin(candidates[1]), null);
+            assert.equal(await fs.readFile(path.join(directory, 'db.json'), 'utf8'), before,
+                'Rejected setup must not write or consume another account ID');
+            await db.mutateDb(data => { data.users = []; });
+            await db.users.create({ username: 'ExistingViewer', role: 'viewer' });
+            assert.equal(await db.users.createFirstAdmin(candidates[0]), null,
+                'Any existing account, not just an administrator, completes setup');
+        });
+
         await context.test('database races and rejected updates preserve an administrator', async () => {
             let admins = await seed();
             assertConflict(await Promise.allSettled(admins.map(user => db.users.update(user.id, { role: 'viewer' }))));
@@ -170,6 +194,8 @@ test('Administrator preservation and live account management', { timeout: 90000 
         });
         await context.test('production mounts account CRUD on /api/auth/users',
             child => testProductionUserRoutes(child, directory));
+        await context.test('production first-run setup accepts exactly one concurrent request',
+            child => testProductionFirstAdmin(child, path.join(directory, 'first-run')));
     } finally {
         if (server) await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
         await fs.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
