@@ -9,6 +9,13 @@ const version = '9.0.2';
 const sourceDigest = '8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e';
 assert.equal(Number(process.versions.node.split('.')[0]), 24, 'Unexpected container Node.js line');
 
+const sqlite = require('better-sqlite3')(':memory:');
+try {
+    assert.equal(sqlite.prepare('SELECT 42 AS value').get().value, 42, 'SQLite native binding did not run a query');
+} finally {
+    sqlite.close();
+}
+
 function run(command, args) {
     const result = spawnSync(command, args, { encoding: 'utf8', timeout: 30000 });
     assert.equal(result.status, 0, `${command} ${args.join(' ')} failed: ${result.stderr}`);
@@ -61,4 +68,4 @@ run('ffmpeg', [
     '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac',
     '-f', 'null', '-'
 ]);
-console.log('Container runtime versions, source, paired fallback paths, capabilities and software media cycle passed.');
+console.log('Container runtime versions, SQLite, source, paired fallback paths, capabilities and software media cycle passed.');

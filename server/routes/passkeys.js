@@ -8,6 +8,7 @@ const authenticationConfig = require('../config/authentication');
 const recoveryCodes = require('../services/recoveryCodes');
 const passkeyService = require('../services/passkeyService');
 const twoFactorAuth = require('../services/twoFactorAuth');
+const { renewCurrentSession } = require('../services/sessionRenewal');
 const authAudit = require('../services/authAudit');
 const { passwordIpLimiter, signInAddressKeys } = require('../services/authRateLimiter');
 const {
@@ -154,6 +155,8 @@ router.post('/registration/verify', limitSecurityRequests, auth.requireAuth, asy
             maxPasskeys: passkeyService.MAX_PASSKEYS_PER_USER
         });
         if (!added) return res.status(409).json({ error: 'Account security changed while adding the passkey. Start again.' });
+        // Adding a passkey signs out the account's other devices.
+        await renewCurrentSession(req, res);
 
         res.status(201).json({
             passkey: passkeyService.toPublicPasskey(added.passkey),
@@ -193,6 +196,7 @@ router.delete('/:credentialId', limitSecurityRequests, auth.requireAuth, async (
         });
         if (!removed) return res.status(404).json({ error: 'Passkey not found.' });
         passkeyService.revokeUserChallenges(user.id);
+        await renewCurrentSession(req, res);
         res.json(removed);
     } catch (error) {
         respondError(res, error, 'Could not remove the passkey.');

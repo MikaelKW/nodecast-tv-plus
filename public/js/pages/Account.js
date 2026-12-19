@@ -10,10 +10,37 @@ class AccountPage {
     }
 
     async show() {
+        this.bindSessionActions();
         await this.loadStatus();
         if (this.enrollOnNextShow) {
             this.enrollOnNextShow = false;
             if (!this.status?.enabled && this.status?.canEnroll) this.openEnrollment();
+        }
+    }
+
+    bindSessionActions() {
+        const button = document.getElementById('sign-out-other-devices');
+        if (!button || button.dataset.bound === 'true') return;
+        button.dataset.bound = 'true';
+        button.addEventListener('click', () => this.endOtherSessions(button));
+    }
+
+    async endOtherSessions(button) {
+        const message = document.getElementById('sessions-message');
+        if (!confirm('Sign out every other device that uses this account? This browser stays signed in.')) return;
+        if (message) message.textContent = '';
+        this.setBusy(button, true);
+        try {
+            const result = await API.account.endOtherSessions();
+            if (result?.currentSessionKept === false) {
+                window.location.reload();
+                return;
+            }
+            if (message) message.textContent = 'Every other device is signed out. This browser is still signed in.';
+        } catch (error) {
+            if (message) message.textContent = error.message || 'Other devices could not be signed out.';
+        } finally {
+            this.setBusy(button, false);
         }
     }
 

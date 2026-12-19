@@ -334,6 +334,11 @@ async function main() {
         userAgent: 'NodeCast remux test',
         audioCodecs: ['aac', 'mp3', 'aac']
     });
+    assert.equal(mixedArgs.filter(value => value === '-user_agent').length, 1,
+        'Remux must pass the configured User-Agent once.');
+    assert.equal(mixedArgs[mixedArgs.indexOf('-user_agent') + 1], 'NodeCast remux test');
+    assert.ok(mixedArgs.indexOf('-user_agent') < mixedArgs.indexOf('-i'),
+        'User-Agent belongs to the input, before -i.');
     assert.equal(mixedArgs[mixedArgs.indexOf('-bsf:a:0') + 1], 'aac_adtstoasc');
     assert.equal(mixedArgs.includes('-bsf:a:1'), false);
     assert.equal(mixedArgs[mixedArgs.indexOf('-bsf:a:2') + 1], 'aac_adtstoasc');

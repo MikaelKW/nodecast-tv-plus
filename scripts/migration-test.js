@@ -19,6 +19,15 @@ CMD ["npm", "start"]
 const baselines = [
     ...require('./helpers/upstreamMigrationBaselines'),
     {
+        // Upstream 2.2.8 added authenticator-app two-factor authentication;
+        // this baseline checks that it is carried over.
+        version: '2.2.8',
+        image: 'nodecast-tv-upstream-migration-test:2.2.8',
+        kind: 'upstream',
+        context: 'https://github.com/technomancer702/nodecast-tv.git#aa9ca6d3543ac26a0e2cecfae3ac76b92cd2d6e7',
+        twoFactor: true
+    },
+    {
         version: '2.6.2',
         image: 'ghcr.io/mikaelkw/nodecast-tv-plus:2.6.2',
         kind: 'plus'
@@ -37,6 +46,13 @@ const baselines = [
         version: '2.7.2',
         image: 'ghcr.io/mikaelkw/nodecast-tv-plus:2.7.2',
         kind: 'plus'
+    },
+    {
+        version: '2.8.0',
+        // Pin the published multi-platform image index, not a mutable tag.
+        image: 'ghcr.io/mikaelkw/nodecast-tv-plus@sha256:ed38397164f37e9f27a6bda12d46fc4672d765bb98ee98ff4114363581e70419',
+        kind: 'plus',
+        waitForStartup: true
     }
 ];
 
@@ -181,7 +197,7 @@ async function mappedBaseUrl(containerName) {
     return `http://127.0.0.1:${match[1]}`;
 }
 
-async function startContainer({ name, image, volume, jwtSecret, sessionSecret }) {
+async function startContainer({ name, image, volume, jwtSecret, sessionSecret, totpKey }) {
     const args = [
         'run', '-d', '--name', name,
         '-p', '127.0.0.1::3000',
@@ -195,6 +211,7 @@ async function startContainer({ name, image, volume, jwtSecret, sessionSecret })
     if (sessionSecret) {
         args.push('-e', `SESSION_SECRET=${sessionSecret}`, '-e', 'AUTH_COOKIE_SECURE=false');
     }
+    if (totpKey) args.push('-e', `TOTP_ENCRYPTION_KEY=${totpKey}`);
     args.push(image);
     await docker(args);
     return mappedBaseUrl(name);
@@ -273,6 +290,86 @@ sources.getById(${Number(sourceId)}).then(source => {
     return result.stdout.split(/\r?\n/).filter(Boolean).at(-1) === 'true';
 }
 
+// NodeCast TV 2.2.8 added authenticator-app two-factor authentication. An
+// administrator enables it for a second account, as a user would by scanning
+// the code.
+async function enableUpstreamTwoFactor(baseUrl, auth, suffix) {
+    const account = {
+        username: `migration-mfa-${suffix}`,
+        password: crypto.randomBytes(36).toString('base64url')
+    };
+    const created = await request(baseUrl, '/api/auth/users', {
+        ...auth,
+        method: 'POST',
+        body: { username: account.username, password: account.password, role: 'viewer' }
+    });
+    const setup = await request(baseUrl, `/api/auth/users/${created.payload.id}/2fa/setup`, auth);
+    account.secret = setup.payload.secret;
+    assert.ok(account.secret, 'NodeCast TV 2.2.8 returns the authenticator secret during setup.');
+    const enabled = await request(baseUrl, `/api/auth/users/${created.payload.id}/2fa/enable`, {
+        ...auth,
+        method: 'POST',
+        body: { code: totpCode(account.secret, Date.now()) }
+    });
+    account.recoveryCodes = enabled.payload.recoveryCodes;
+    assert.ok(account.recoveryCodes?.length > 1, 'NodeCast TV 2.2.8 issues recovery codes.');
+    const login = await request(baseUrl, '/api/auth/login', {
+        method: 'POST',
+        body: { username: account.username, password: account.password }
+    });
+    assert.equal(login.payload.requires2fa, true, 'NodeCast TV 2.2.8 requires the second step before the update.');
+    return account;
+}
+
+function totpCode(secret, timestamp) {
+    // Built-in modules only: the Docker build job runs this script without installing packages.
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+    let bits = '';
+    for (const character of secret.replace(/=+$/, '').toUpperCase()) {
+        const value = alphabet.indexOf(character);
+        assert.ok(value >= 0, 'The authenticator secret must be base32.');
+        bits += value.toString(2).padStart(5, '0');
+    }
+    const key = Buffer.from((bits.match(/.{8}/g) || []).map(byte => parseInt(byte, 2)));
+    const counter = Buffer.alloc(8);
+    counter.writeBigUInt64BE(BigInt(Math.floor(timestamp / 30000)));
+    const digest = crypto.createHmac('sha1', key).update(counter).digest();
+    const offset = digest[digest.length - 1] & 0x0f;
+    return String((digest.readUInt32BE(offset) & 0x7fffffff) % 1000000).padStart(6, '0');
+}
+
+async function startTwoFactorSignIn(plusUrl, account) {
+    const login = await request(plusUrl, '/api/auth/login', {
+        method: 'POST',
+        body: { username: account.username, password: account.password }
+    });
+    assert.equal(login.payload.user, undefined, 'The password alone must not sign in an account with two-factor authentication.');
+    assert.equal(login.payload.requiresTwoFactor, true);
+    const cookie = login.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ');
+    return { methods: login.payload.methods, cookie };
+}
+
+async function verifyCarriedOverTwoFactor(plusUrl, account) {
+    let attempt = await startTwoFactorSignIn(plusUrl, account);
+    assert.deepEqual(attempt.methods, ['totp', 'recovery'], 'The authenticator app and recovery codes are carried over.');
+    // The code step used to enable two-factor authentication stays used.
+    const nextStep = (Math.floor(Date.now() / 30000) + 1) * 30000;
+    const totpSignIn = await request(plusUrl, '/api/auth/2fa/verify', {
+        method: 'POST',
+        cookie: attempt.cookie,
+        body: { credentialType: 'totp', credential: totpCode(account.secret, nextStep) }
+    });
+    assert.equal(totpSignIn.payload.user.username, account.username, 'The authenticator app keeps working after the update.');
+
+    attempt = await startTwoFactorSignIn(plusUrl, account);
+    const recoverySignIn = await request(plusUrl, '/api/auth/2fa/verify', {
+        method: 'POST',
+        cookie: attempt.cookie,
+        body: { credentialType: 'recovery', credential: account.recoveryCodes[0] }
+    });
+    assert.equal(recoverySignIn.payload.user.username, account.username, 'Recovery codes keep working after the update.');
+}
+
 async function collectApiState(baseUrl, auth) {
     const [settings, sources, favorites, history, hidden] = await Promise.all([
         request(baseUrl, '/api/settings', auth),
@@ -318,7 +415,11 @@ async function runBaseline(baseline) {
     const providerUsername = `provider-${suffix}`;
     const providerPassword = crypto.randomBytes(36).toString('base64url');
     const playlistUrl = 'https://migration.example.invalid/playlist.m3u';
-    const redactions = [password, jwtSecret, sessionSecret, providerPassword];
+    // A new key, as for a fresh Plus installation. Two-factor records from
+    // NodeCast TV are read with the key file in its data directory.
+    const totpKey = crypto.randomBytes(48).toString('hex');
+    const redactions = [password, jwtSecret, sessionSecret, providerPassword, totpKey];
+    let twoFactorAccount = null;
     const expectedSourceCredentials = {
         url: playlistUrl,
         username: providerUsername,
@@ -336,6 +437,7 @@ async function runBaseline(baseline) {
             sessionSecret: baseline.kind === 'plus' ? sessionSecret : undefined
         });
         await waitForVersion(baselineUrl, baseline.version);
+        if (baseline.waitForStartup) await waitForApplicationReady(baselineUrl, 45000);
         console.log(`${baseline.kind} ${baseline.version} is ready; creating account and migration records...`);
 
         const setup = await request(baselineUrl, '/api/auth/setup', {
@@ -398,6 +500,11 @@ async function runBaseline(baseline) {
             body: { sourceId: source.id, itemId: initialSqlite.firstItemId, itemType: 'channel' }
         });
 
+        if (baseline.twoFactor) {
+            twoFactorAccount = await enableUpstreamTwoFactor(baselineUrl, baselineAuth, suffix);
+            redactions.push(twoFactorAccount.password, twoFactorAccount.secret, ...twoFactorAccount.recoveryCodes);
+        }
+
         const baselineState = await collectApiState(baselineUrl, baselineAuth);
         const baselineSqlite = await sqliteSnapshot(baselineContainer, source.id);
         assert.equal(
@@ -414,18 +521,18 @@ async function runBaseline(baseline) {
             image: candidateImage,
             volume,
             jwtSecret,
-            sessionSecret
+            sessionSecret,
+            totpKey
         });
         await waitForVersion(plusUrl, expectedCandidateVersion);
         await waitForApplicationReady(plusUrl, 45000);
         console.log(`Plus ${expectedCandidateVersion} is ready; verifying migrated records...`);
 
-        const inheritedMe = await request(plusUrl, '/api/auth/me', baselineAuth);
-        assert.equal(inheritedMe.payload.username, username);
-        if (baseline.kind === 'upstream') {
-            assert.match(inheritedMe.headers.get('set-cookie') || '', /nodecast_auth_[a-f0-9]{12}=/,
-                'A valid legacy bearer token must migrate to an authentication cookie.');
-        }
+        // Sessions from earlier releases cannot be ended on the server, so the
+        // update ends them and every account signs in once.
+        await assert.rejects(request(plusUrl, '/api/auth/me', baselineAuth),
+            /GET \/api\/auth\/me failed: (HTTP 401|Unauthorized)/,
+            'A session from an earlier release must sign in again after the update.');
 
         const login = await request(plusUrl, '/api/auth/login', {
             method: 'POST',
@@ -461,6 +568,7 @@ async function runBaseline(baseline) {
         assert.equal(plusState.history[0].data.title, 'Migration fixture');
         assert.equal(plusState.hidden.length, 1);
         assert.deepEqual(plusSqlite, baselineSqlite);
+        if (twoFactorAccount) await verifyCarriedOverTwoFactor(plusUrl, twoFactorAccount);
 
         console.log(`Migration compatibility passed: ${baseline.kind} ${baseline.version} -> Plus ${expectedCandidateVersion}.`);
     } catch (error) {
