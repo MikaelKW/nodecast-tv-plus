@@ -1209,6 +1209,9 @@ class VideoPlayer {
                     this.getCaptionTracks().setProbe(info, streamUrl);
 
                     const shouldUpscale = this.settings.upscaleEnabled && this.playbackQuality === 'auto';
+                    // Force Video Transcode takes priority over the automatic
+                    // copy and remux paths below.
+                    const shouldEncode = shouldUpscale || this.settings.forceVideoTranscode;
                     if (this.isQualityCapRestrictive(this.playbackQuality, info)) {
                         await this.startQualityPlayback(
                             channel,
@@ -1219,13 +1222,13 @@ class VideoPlayer {
                             playId
                         );
                         return;
-                    } else if (info.needsTranscode || shouldUpscale) {
-                        // Incompatible audio (AC3/EAC3/DTS) or Upscaling enabled - use transcode session
-                        console.log(`[Player] Auto: Using HLS transcode session (${shouldUpscale ? 'Upscaling' : 'Incompatible audio/video'})`);
+                    } else if (info.needsTranscode || shouldEncode) {
+                        // Incompatible audio (AC3/EAC3/DTS), Force Video Transcode or Upscaling - use transcode session
+                        console.log(`[Player] Auto: Using HLS transcode session (${shouldUpscale ? 'Upscaling' : shouldEncode ? 'Force Video Transcode' : 'Incompatible audio/video'})`);
 
                         // Heuristic: If video is h264, it's likely compatible, so only copy video (audio transcode only)
-                        // BUT: If upscaling is enabled, we MUST encode.
-                        const videoMode = (info.video && info.video.includes('h264') && !shouldUpscale) ? 'copy' : 'encode';
+                        // BUT: If upscaling or Force Video Transcode is enabled, we MUST encode.
+                        const videoMode = (info.video && info.video.includes('h264') && !shouldEncode) ? 'copy' : 'encode';
                         const statusText = videoMode === 'copy' ? 'Transcoding (Audio)' : (shouldUpscale ? 'Upscaling' : 'Transcoding (Video)');
                         const statusMode = shouldUpscale ? 'upscaling' : 'transcoding';
 

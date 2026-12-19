@@ -239,16 +239,20 @@ function createVideoStub(nativeHlsSupport) {
     };
 }
 
-function loadClientClass(file, className, Hls, dependencies = []) {
+function loadClientClass(file, className, Hls, dependencies = [], globals = {}) {
     const context = {
-        window: {},
+        window: { dispatchEvent() {} },
         document: {},
         console: { log() {}, warn() {}, error() {} },
         Hls,
-        NodeCastUrl: { resolve: value => value },
+        NodeCastUrl: { resolve: value => value, prefersHlsRemuxFallback: () => false },
+        AbortController,
+        PlaybackQuality: require('../public/js/components/PlaybackQuality'),
+        CustomEvent: class CustomEvent {},
         fetch: async () => ({ ok: true, json: async () => ({}) }),
         setInterval() { return 1; }, clearInterval() {},
-        setTimeout() { return 1; }, clearTimeout() {}
+        setTimeout() { return 1; }, clearTimeout() {},
+        ...globals
     };
     vm.createContext(context);
     for (const script of [...dependencies, file]) {
@@ -278,10 +282,10 @@ function createLivePlayer(Hls, video) {
     return player;
 }
 
-function createWatchPage(Hls, video) {
+function createWatchPage(Hls, video, globals = {}) {
     const WatchPage = loadClientClass('pages/WatchPage.js', 'WatchPage', Hls, [
         'components/HlsAudioRecovery.js'
-    ]);
+    ], globals);
     const watch = Object.create(WatchPage.prototype);
     Object.assign(watch, {
         _diagnosticPlayId: 1,
@@ -323,6 +327,97 @@ function testNativeHlsFallback() {
     }
 }
 
+const remuxableProbe = Object.freeze({
+    video: 'h264',
+    audio: 'aac',
+    audioChannels: 2,
+    width: 1920,
+    height: 1080,
+    compatible: false,
+    needsRemux: true,
+    needsTranscode: false
+});
+
+async function playLiveWithAutoTranscode(forceVideoTranscode) {
+    const video = createVideoStub('');
+    const player = createLivePlayer(createHlsStub(true), video);
+    const sessions = [];
+    Object.assign(player, {
+        settings: { autoTranscode: true, forceVideoTranscode, maxResolution: '4k' },
+        overlay: { classList: { add() {} } },
+        updateQualityMenu() {},
+        updateQualityBadge() {},
+        updateTranscodeStatus() {},
+        stopTranscodeSession: async () => {},
+        stop() {},
+        requestPlaybackResource: async () => ({ ok: true, json: async () => ({ ...remuxableProbe }) }),
+        getCaptionTracks: () => ({ setProbe() {}, useNative() {} }),
+        getXtreamTransportFallback: async () => null,
+        startTranscodeSession: async (url, options) => {
+            sessions.push(options);
+            return '/api/transcode/session/test/stream.m3u8';
+        },
+        getRemuxUrl: () => '/api/remux?url=test',
+        playHls() {},
+        updateNowPlaying() {},
+        showNowPlayingOverlay() {},
+        fetchEpgData() {},
+        reportBrowserPlaybackPath() {}
+    });
+    await player.play({ id: 'channel' }, 'https://media.example/live.ts');
+    return { sessions, video };
+}
+
+async function playWatchWithAutoTranscode(forceVideoTranscode) {
+    const video = createVideoStub('');
+    const watch = createWatchPage(createHlsStub(true), video, {
+        API: { settings: { get: async () => ({ autoTranscode: true, forceVideoTranscode, maxResolution: '4k' }) } },
+        VodDuration: { firstValid: () => null, fromContent: () => null },
+        NodeCastUrl: {
+            resolve: value => value,
+            prefersHlsRemuxFallback: () => false,
+            remux: () => '/api/remux?url=test'
+        }
+    });
+    const sessions = [];
+    Object.assign(watch, {
+        playbackQuality: 'auto',
+        audioTrackMode: 'hls',
+        setSourceDuration() {},
+        showLoading() {},
+        stop() {},
+        updateQualityBadge() {},
+        applyProbeTracks() {},
+        updateTranscodeStatus() {},
+        probePlayback: async () => ({ ...remuxableProbe }),
+        startTranscodeSession: async (url, options) => {
+            sessions.push(options);
+            return '/api/transcode/session/test/stream.m3u8';
+        },
+        playHls() {},
+        setVolumeFromStorage() {},
+        reportBrowserPlaybackPath() {}
+    });
+    await watch.loadVideo('https://media.example/movie.ts');
+    return { sessions, video };
+}
+
+async function testForcedVideoTranscodePriority() {
+    // Force Video Transcode must re-encode even when Auto Transcode would
+    // otherwise pick the remux path for this compatible-video source.
+    for (const play of [playLiveWithAutoTranscode, playWatchWithAutoTranscode]) {
+        const forced = await play(true);
+        assert.equal(forced.sessions.length, 1, `${play.name} must start one transcode session.`);
+        assert.equal(forced.sessions[0].videoMode, 'encode', `${play.name} must encode the video.`);
+        assert.equal(forced.sessions[0].videoHeight, 1080, `${play.name} must pass the probed source height.`);
+        assert.equal(forced.video.src, '', `${play.name} must not start the direct remux.`);
+
+        const automatic = await play(false);
+        assert.equal(automatic.sessions.length, 0, `${play.name} must keep the automatic remux path.`);
+        assert.match(automatic.video.src, /remux/, `${play.name} must play the remux URL.`);
+    }
+}
+
 async function main() {
     assert.deepEqual(parseAudioCodecs(undefined), []);
     assert.deepEqual(parseAudioCodecs(' AAC, mp3 '), ['aac', 'mp3']);
@@ -344,6 +439,7 @@ async function main() {
     assert.equal(mixedArgs[mixedArgs.indexOf('-bsf:a:2') + 1], 'aac_adtstoasc');
     testClientRemuxUrl();
     testNativeHlsFallback();
+    await testForcedVideoTranscodePriority();
 
     const ffmpegPath = resolveFFmpegPath().path;
     assert.ok(ffmpegPath, 'System FFmpeg or the optional ffmpeg-static package is required for the remux test.');
