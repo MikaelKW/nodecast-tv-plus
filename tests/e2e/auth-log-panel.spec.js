@@ -272,6 +272,40 @@ test('grouped failures show counts and time ranges without inventing an account'
     expect(await page.evaluate(() => window.__summaryXss)).toBeUndefined();
 });
 
+test('grouped failures show a bounded address breakdown and say when it is partial', async ({ page }) => {
+    await openPanel(page);
+    const summary = {
+        id: 41, at: '2026-11-24T12:00:30Z', event: 'failure_summary', outcome: 'failure', method: null,
+        userId: null, username: null, ip: null, peerIp: null, forwardedFor: [], host: null, userAgent: null,
+        reasonText: '30 additional ordinary failures were grouped.', occurrences: 30, retentionGroup: 'ordinary',
+        firstAt: '2026-11-24T12:00:01Z', lastAt: '2026-11-24T12:00:30Z', reasonCounts: { invalid_password: 30 },
+        sources: { addresses: [{ ip: '203.0.113.7', count: 18 }, { ip: '<img src=x onerror="window.__sourceXss=1">', count: 2 }],
+            other: 10, partial: true }
+    };
+    await page.evaluate(value => window.panel.render({ entries: [value], total: 1, page: 1, pages: 1 }), summary);
+    await expect(page.locator('.auth-log-row')).toContainText('2+ addresses');
+    await page.locator('.auth-log-toggle').click();
+    const details = page.locator('.auth-log-details');
+    await expect(details).toContainText('203.0.113.7: 18');
+    await expect(details).toContainText('Other or unrecorded addresses: 10');
+    await expect(details).toContainText('Partial breakdown');
+    await expect(details.locator('img')).toHaveCount(0);
+    expect(await page.evaluate(() => window.__sourceXss)).toBeUndefined();
+    await details.getByRole('button', { name: '203.0.113.7' }).click();
+    await expect(page.locator('#auth-log-ip')).toHaveValue('203.0.113.7');
+
+    await page.evaluate(value => window.panel.render({ entries: [{ ...value,
+        sources: { addresses: [{ ip: '192.0.2.5', count: 30 }], other: 0, partial: false } }], total: 1, page: 1, pages: 1 }), summary);
+    await expect(page.locator('.auth-log-row')).toContainText('1 address');
+    await page.locator('.auth-log-toggle').click();
+    await expect(page.locator('.auth-log-details')).toContainText('192.0.2.5: 30');
+    await expect(page.locator('.auth-log-details')).not.toContainText('Partial breakdown');
+
+    await page.evaluate(value => window.panel.render({ entries: [{ ...value, sources: null }], total: 1, page: 1, pages: 1 }), summary);
+    await page.locator('.auth-log-toggle').click();
+    await expect(page.locator('.auth-log-details')).toContainText('Not recorded for this summary.');
+});
+
 test('activity summaries distinguish incomplete factors from completed sign-ins', async ({ page }) => {
     await openPanel(page);
     const summary = entry({ id: 50, event: 'activity_summary', summaryEvent: 'sign_in', outcome: 'mfa_required',

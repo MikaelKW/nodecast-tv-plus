@@ -64,6 +64,9 @@ const SUMMARY_FLUSH_MS = 30 * 1000;
 const FAILURE_LIMITS = Object.freeze({ ordinary: 60, mfa: 30 });
 const FAILURE_SOURCE_LIMIT = 5;
 const FAILURE_SOURCE_KEYS = 128;
+// Addresses listed per failure summary. Further addresses, and attempts
+// without a usable address, are counted together as "other".
+const SUMMARY_SOURCE_LIMIT = 10;
 const ACTIVITY_LIMIT = 120;
 const ACTIVITY_ACCOUNT_LIMIT = 12;
 const ACTIVITY_PENDING_KEYS = 128;
@@ -315,7 +318,8 @@ function createAuthAudit({
             for (const [name, definition] of Object.entries({
                 category: "TEXT NOT NULL DEFAULT 'ordinary'", occurrences: 'INTEGER NOT NULL DEFAULT 1',
                 first_at: 'INTEGER', last_at: 'INTEGER', reason_counts: 'TEXT',
-                summary_key: 'TEXT', summary_event: 'TEXT', activity_counts: 'TEXT'
+                summary_key: 'TEXT', summary_event: 'TEXT', activity_counts: 'TEXT',
+                source_counts: 'TEXT'
             })) {
                 if (!columns.has(name)) database.exec(`ALTER TABLE auth_events ADD COLUMN ${name} ${definition}`);
             }
@@ -378,29 +382,63 @@ function createAuthAudit({
         return JSON.stringify(result);
     }
 
+    const capCount = value => Math.min(Number.MAX_SAFE_INTEGER, value);
+
+    /**
+     * Combine a stored source breakdown with pending counts, keeping only the
+     * busiest SUMMARY_SOURCE_LIMIT addresses. Every attempt stays counted:
+     * listed counts plus "other" equal the summary's occurrences. A summary
+     * saved before source tracking starts with all its earlier attempts as
+     * "other".
+     */
+    function mergeSources(before, previousOccurrences, added) {
+        let stored = null;
+        try { stored = before ? JSON.parse(before) : null; } catch {}
+        const counts = new Map();
+        let other = 0;
+        if (stored && typeof stored === 'object') {
+            for (const item of Array.isArray(stored.addresses) ? stored.addresses : []) {
+                if (Array.isArray(item) && typeof item[0] === 'string' && Number.isSafeInteger(item[1]) && item[1] > 0) {
+                    counts.set(item[0], capCount((counts.get(item[0]) || 0) + item[1]));
+                }
+            }
+            other = Number.isSafeInteger(stored.other) && stored.other > 0 ? stored.other : 0;
+        } else {
+            other = Number.isSafeInteger(previousOccurrences) && previousOccurrences > 0 ? previousOccurrences : 0;
+        }
+        for (const [ip, count] of added.addresses) counts.set(ip, capCount((counts.get(ip) || 0) + count));
+        other = capCount(other + added.other);
+        const ranked = [...counts].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+        for (const [, count] of ranked.slice(SUMMARY_SOURCE_LIMIT)) other = capCount(other + count);
+        return JSON.stringify({ addresses: ranked.slice(0, SUMMARY_SOURCE_LIMIT), other });
+    }
+
     function persistSummary(database, group, summary) {
         const activity = group === 'activity';
         const category = activity ? 'activity' : `${group}_summary`;
         const outcome = activity ? summary.outcome || 'summary' : 'failure';
         const key = JSON.stringify([category, Math.floor(summary.first / SUMMARY_PERIOD_MS), summary.userId || null,
             summary.event || null, outcome, summary.method || null, summary.username || null]);
-        const existing = database.prepare('SELECT id,reason_counts,activity_counts FROM auth_events WHERE summary_key=?').get(key);
+        const existing = database.prepare('SELECT id,occurrences,reason_counts,activity_counts,source_counts FROM auth_events WHERE summary_key=?').get(key);
         const reasons = mergeCounts(existing?.reason_counts, summary.reasons);
         const activityCounts = mergeCounts(existing?.activity_counts, summary.activityCounts);
+        const sourceCounts = summary.sources
+            ? mergeSources(existing?.source_counts, existing?.occurrences, summary.sources)
+            : existing?.source_counts ?? null;
         if (existing) {
             database.prepare(`UPDATE auth_events SET occurrences=MIN(9007199254740991,occurrences+?),
                 first_at=MIN(first_at,?), last_at=MAX(last_at,?), created_at=MAX(created_at,?),
-                reason_counts=?,activity_counts=? WHERE id=?`)
-                .run(summary.count, summary.first, summary.last, summary.last, reasons, activityCounts, existing.id);
+                reason_counts=?,activity_counts=?,source_counts=? WHERE id=?`)
+                .run(summary.count, summary.first, summary.last, summary.last, reasons, activityCounts, sourceCounts, existing.id);
             return 0;
         }
         database.prepare(`INSERT INTO auth_events
             (created_at,event,outcome,category,occurrences,first_at,last_at,reason_counts,summary_key,
-                user_id,username,method,summary_event,activity_counts)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+                user_id,username,method,summary_event,activity_counts,source_counts)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
             .run(summary.last, activity ? 'activity_summary' : 'failure_summary', outcome, category,
                 summary.count, summary.first, summary.last, reasons, key, summary.userId || null,
-                summary.username || null, summary.method || null, summary.event || null, activityCounts);
+                summary.username || null, summary.method || null, summary.event || null, activityCounts, sourceCounts);
         return 1;
     }
 
@@ -441,7 +479,7 @@ function createAuthAudit({
         }
     }
 
-    function admitFailure(group, key, reason, at) {
+    function admitFailure(group, key, reason, at, sourceIp = null) {
         resetWindow(at);
         const sourceCount = sources[group].get(key) || 0;
         if (failureWindow[group] < FAILURE_LIMITS[group] && sourceCount < FAILURE_SOURCE_LIMIT
@@ -451,8 +489,15 @@ function createAuthAudit({
             return true;
         }
         if (pending[group] && Math.floor(pending[group].first / SUMMARY_PERIOD_MS) !== Math.floor(at / SUMMARY_PERIOD_MS)) flushPending({ force: false });
-        const summary = pending[group] || { count: 0, first: at, last: at, reasons: {} };
+        const summary = pending[group] || { count: 0, first: at, last: at, reasons: {}, sources: { addresses: new Map(), other: 0 } };
         summary.count = Math.min(Number.MAX_SAFE_INTEGER, summary.count + 1);
+        // At most SUMMARY_SOURCE_LIMIT pending addresses per group; the rest are "other".
+        const { addresses } = summary.sources;
+        if (sourceIp && (addresses.has(sourceIp) || addresses.size < SUMMARY_SOURCE_LIMIT)) {
+            addresses.set(sourceIp, capCount((addresses.get(sourceIp) || 0) + 1));
+        } else {
+            summary.sources.other = capCount(summary.sources.other + 1);
+        }
         summary.first = Math.min(summary.first, at);
         summary.last = Math.max(summary.last, at);
         const code = reason || 'unspecified';
@@ -540,9 +585,10 @@ function createAuthAudit({
             const accountName = cleanText(user?.username ?? username, LIMITS.username);
             if (category === 'activity' && !admitActivity(userId, event, outcome, method, accountName, at)) return true;
             if (outcome === 'failure') {
-                const key = category === 'mfa' ? `${userId}:${challengeKey}`
-                    : normalizeIp(context.ip) || normalizeIp(context.peerIp) || 'unknown';
-                if (!admitFailure(category, key, reason, at)) return true;
+                // context.ip follows the trusted-proxy setting; the peer address is the fallback.
+                const sourceIp = normalizeIp(context.ip) || normalizeIp(context.peerIp);
+                const key = category === 'mfa' ? `${userId}:${challengeKey}` : sourceIp || 'unknown';
+                if (!admitFailure(category, key, reason, at, sourceIp)) return true;
             }
             const forwardedFor = (Array.isArray(context.forwardedFor) ? context.forwardedFor : [])
                 .slice(0, LIMITS.forwardedFor)
@@ -643,6 +689,17 @@ function createAuthAudit({
         const retentionGroup = row.category.replace(/_summary$/, '');
         let activityCounts = {};
         try { activityCounts = row.activity_counts ? JSON.parse(row.activity_counts) : {}; } catch {}
+        let sources = null;
+        if (row.event === 'failure_summary' && row.source_counts) {
+            try {
+                const stored = JSON.parse(row.source_counts);
+                const addresses = (Array.isArray(stored?.addresses) ? stored.addresses : [])
+                    .filter(item => Array.isArray(item) && typeof item[0] === 'string' && Number.isSafeInteger(item[1]))
+                    .map(([ip, count]) => ({ ip, count }));
+                const other = Number.isSafeInteger(stored?.other) && stored.other > 0 ? stored.other : 0;
+                sources = { addresses, other, partial: other > 0 };
+            } catch {}
+        }
         const activityLabel = row.summary_event === 'sign_out' ? 'authenticated sign-outs'
             : row.summary_event === 'setup' ? 'initial setups'
                 : row.outcome === 'mfa_required' ? 'first-factor successes requiring two-factor verification'
@@ -664,6 +721,7 @@ function createAuthAudit({
             reasonCounts,
             summaryEvent: row.summary_event,
             activityCounts,
+            sources,
             userId: row.user_id,
             username: row.username,
             ip: row.ip,
@@ -705,8 +763,9 @@ function createAuthAudit({
 
         const ip = cleanText(filters.ip, LIMITS.ip);
         if (ip) {
-            where.push("(ip LIKE ? ESCAPE '\\' OR peer_ip LIKE ? ESCAPE '\\')");
-            params.push(`${escapeLike(ip)}%`, `${escapeLike(ip)}%`);
+            // Failure summaries match when their address breakdown lists a matching address.
+            where.push("(ip LIKE ? ESCAPE '\\' OR peer_ip LIKE ? ESCAPE '\\' OR source_counts LIKE ? ESCAPE '\\')");
+            params.push(`${escapeLike(ip)}%`, `${escapeLike(ip)}%`, `%[${escapeLike(JSON.stringify(ip).slice(0, -1))}%`);
         }
 
         if (OUTCOMES.includes(filters.outcome)) {
@@ -788,6 +847,7 @@ module.exports = {
     FAILURE_LIMITS,
     FAILURE_SOURCE_LIMIT,
     FAILURE_SOURCE_KEYS,
+    SUMMARY_SOURCE_LIMIT,
     ACTIVITY_LIMIT,
     ACTIVITY_ACCOUNT_LIMIT,
     ACTIVITY_PENDING_KEYS,
