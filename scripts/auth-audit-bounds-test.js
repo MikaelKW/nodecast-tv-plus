@@ -111,11 +111,12 @@ async function testPerSourceWindowsAndTimers() {
         for (let i = 0; i < 12; i++) { f.audit.record(ordinary()); f.audit.record(mfa()); }
         assert.equal(totals(f.database).ordinary, service.FAILURE_SOURCE_LIMIT);
         assert.equal(totals(f.database).mfa, service.FAILURE_SOURCE_LIMIT);
-        assert.equal(f.audit.query({ event: 'failure_summary' }).total, 0);
+        assert.equal(totals(f.database).ordinary_summary, undefined, 'Grouped failures wait for a flush or a read.');
         const flush = [...f.timers.values()].find(timer => timer.ms === service.SUMMARY_FLUSH_MS);
         assert.ok(flush, 'A periodic flush exists even when no further requests arrive.');
         f.advance(service.SUMMARY_FLUSH_MS);
         flush.fn();
+        assert.equal(totals(f.database).ordinary_summary, 1, 'The periodic flush saves grouped failures without a read.');
         assert.deepEqual(f.audit.query({ event: 'failure_summary' }).entries.map(entry => entry.occurrences), [7, 7]);
         flush.fn();
         assert.equal(f.audit.query({ event: 'failure_summary' }).total, 2, 'Empty flushes do not add rows.');

@@ -148,7 +148,10 @@ class AuthLogPanel {
             fragment.append(row, details);
         }
         this.rows?.replaceChildren(fragment);
-        this.setStatus(entries.length ? '' : 'No sign-in activity matches these filters.');
+        const unsaved = Number(result?.pendingGroupedEvents) || 0;
+        this.setStatus([entries.length ? '' : 'No sign-in activity matches these filters.',
+            unsaved > 0 ? `${unsaved.toLocaleString()} recently grouped events could not be saved yet and are not shown; refresh shortly.` : '']
+            .filter(Boolean).join(' '));
         this.updatePagination(result || {});
     }
 

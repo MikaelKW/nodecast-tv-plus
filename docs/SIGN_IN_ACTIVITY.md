@@ -47,7 +47,7 @@ Excess events are counted in summaries rather than recorded individually. These 
 
 Per-account activity summaries retain the account, event type, outcome and method. Completed sign-ins and incomplete two-factor handoffs are never combined into a claimed completed sign-in. Failure summaries do not identify individual accounts or addresses. No summary carries individual IP addresses or flow IDs.
 
-Counts are normally combined into hourly summary rows, with first and last event times. Pending increments are saved every 30 seconds, on recording-window rollover and during shutdown. Saving again updates the appropriate hourly row rather than adding another row. Storage unavailability can extend an unsaved summary's time range across an hour boundary.
+Counts are normally combined into hourly summary rows, with first and last event times. Pending increments are saved every 30 seconds, on recording-window rollover, when **Logs** is opened or refreshed, and during shutdown, so the log shows recently grouped events without waiting for the periodic save. If a recent save failed, it is not retried on every refresh; the log instead shows how many grouped events are still unsaved until a later save succeeds. Saving again updates the appropriate hourly row rather than adding another row. Storage unavailability can extend an unsaved summary's time range across an hour boundary.
 
 ## Filters and summary counts
 
