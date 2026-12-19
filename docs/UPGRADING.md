@@ -11,6 +11,52 @@ Back up before every upgrade. A release can change how data in `/app/data` is st
 
 Then pull the new image and recreate the container with the same data volume and secrets, as described under [Updating](../README.md#updating).
 
+## Upgrading to v2.8.1
+
+v2.8.0 is the previous stable release and the main migration baseline for v2.8.1. Earlier supported baselines remain covered by the release gate. Upgrading from v2.7.2 or earlier also involves the [v2.8.0 steps](#upgrading-to-v280) below.
+
+No manual database migration is required.
+
+### One sign-in after updating
+
+Sessions created before v2.8.1 are not accepted after the update, so every account signs in once on each device. Passwords, authenticator apps, passkeys and recovery codes are unchanged.
+
+From v2.8.1, signing out ends that device's session on the server. Changing a password or a second factor, or an administrator resetting second factors, signs the account out on every other device. **Account > Signed-in devices > Sign out other devices** does the same on request, and administrators can sign an account out everywhere under **Settings > Users > Edit**.
+
+### Proxy settings and media tools
+
+FFmpeg and FFprobe reach providers through the application's own address checks, including redirects and HLS playlist entries. `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` in the container environment no longer apply to them. Deployments that relied on those settings for playback should check playback after upgrading.
+
+### Single sign-on
+
+Single sign-on is connected to accounts by the identity provider's issuer and subject. Accounts created through single sign-on, and accounts that are already linked, keep working.
+
+A local account without a single sign-on link is connected on its first single sign-on after the update only when the identity provider marks its email address as verified (`email_verified`). Otherwise that sign-in creates a separate Viewer account. Check the provider's `email_verified` claim before upgrading.
+
+With `DISABLE_LOCAL_AUTH=true`, check administrator access before upgrading:
+
+1. Confirm that the administrator account used through single sign-on is either already linked or has a verified email address at the identity provider.
+2. Confirm that a local administrator account with a working password exists. If administrator access is lost, set `DISABLE_LOCAL_AUTH=false` temporarily, restart, and sign in with that account. Without such an account, local sign-in does not restore access.
+3. Delete any unwanted separate Viewer account under **Settings > Users**.
+
+When an identity provider issues a new identity for a person, an administrator can use **Unlink single sign-on** under **Settings > Users > Edit**. The person's next single sign-on with the account's verified email address reconnects the account.
+
+### Migrating from upstream NodeCast TV v2.2.8
+
+Authenticator-app two-factor authentication from upstream v2.2.8 carries over on the first start when `TOTP_ENCRYPTION_KEY` is set in `.env` and the upstream encryption key is kept: the `totp.key` file in the existing storage or, if upstream used its own `TOTP_ENCRYPTION_KEY`, that same value. Users keep their authenticator app, and their recovery codes stay valid until used.
+
+An account whose authenticator app cannot be carried over cannot sign in with its password alone. It signs in with one of its recovery codes, or after an administrator resets its two-factor authentication under **Settings > Users**. The server log names such accounts at each start, and each start tries again. See [migrating from upstream NodeCast TV](../README.md#migrating-from-upstream-nodecast-tv).
+
+### Rolling back from v2.8.1
+
+The supported rollback is:
+
+1. Stop the v2.8.1 container.
+2. Restore the `/app/data` backup made before the upgrade.
+3. Recreate the container with the earlier image (for example `2.8.0`) and the original deployment secrets.
+
+Restoring the backup discards changes made after the upgrade. Rolling back also restores the issues fixed in v2.8.1.
+
 ## Upgrading to v2.8.0
 
 v2.7.2 is the previous stable release and the main migration baseline for v2.8.0. Earlier supported baselines remain covered by the release gate.

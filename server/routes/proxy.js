@@ -19,6 +19,12 @@ const { requestBasePath, withBasePath } = require('../config/basePath');
 const { redactText, redactUrl } = require('../services/urlSecurity');
 const { fetchWithPolicy } = require('../services/outboundSecurity');
 const {
+    allowedImageType,
+    proxySafetyHeaders,
+    sniffImageType,
+    streamResponseType
+} = require('../services/proxyContentTypes');
+const {
     authorizeMediaUrl,
     configuredSourceUrls,
     signMediaUrl
@@ -697,7 +703,7 @@ router.post('/epg/:sourceId/channels', auth.requireAdmin, async (req, res) => {
  * This handles CORS for streams that don't allow cross-origin
  * Supports HTTP Range requests for video seeking
  */
-router.get('/stream', async (req, res) => {
+router.get('/stream', proxySafetyHeaders, async (req, res) => {
     const maxRetries = 2;
     let lastError = null;
     let url;
@@ -757,7 +763,7 @@ router.get('/stream', async (req, res) => {
 
             if (!response.ok) {
                 console.error(`Upstream error for ${redactUrl(url)}: ${response.status} ${response.statusText}`);
-                return res.status(response.status).send(`Failed to fetch stream: ${response.statusText}`);
+                return res.status(response.status).type('text/plain').send(`Failed to fetch stream: ${response.statusText}`);
             }
 
             const contentType = response.headers.get('content-type') || '';
@@ -797,7 +803,7 @@ router.get('/stream', async (req, res) => {
             const first = await iterator.next();
 
             if (first.done) {
-                res.set('Content-Type', contentType || 'application/octet-stream');
+                res.set('Content-Type', streamResponseType(contentType));
                 return res.end();
             }
 
@@ -872,7 +878,7 @@ router.get('/stream', async (req, res) => {
 
             // Stream binary media as it arrives so large responses do not accumulate in memory.
             console.log(`[Proxy] Streaming binary content (${contentType})`);
-            res.set('Content-Type', contentType || 'application/octet-stream');
+            res.set('Content-Type', streamResponseType(contentType));
             const stream = Readable.from(prependResponseChunk(firstChunk, iterator), { objectMode: false });
             await pipeline(stream, res);
             return;
@@ -915,7 +921,7 @@ router.get('/stream', async (req, res) => {
  * Fixes mixed content errors when loading HTTP images on HTTPS pages
  * GET /api/proxy/image?url=...
  */
-router.get('/image', async (req, res) => {
+router.get('/image', proxySafetyHeaders, async (req, res) => {
     try {
         const validatedUrl = await authorizeMediaUrl(req.query.url, {
             token: req.query.token,
@@ -931,27 +937,37 @@ router.get('/image', async (req, res) => {
         }, { allowPrivateHosts: await configuredSourceUrls(), fieldName: 'Image URL' });
 
         if (!response.ok) {
-            return res.status(response.status).send('Failed to fetch image');
+            await response.body?.cancel?.().catch(() => {});
+            return res.status(response.status).type('text/plain').send('Failed to fetch image');
         }
 
-        const contentType = response.headers.get('content-type') || 'image/png';
+        // Only images are returned. A declared image type passes through;
+        // otherwise the first bytes must identify an image, so a provider
+        // cannot serve an HTML page from the application's origin.
+        const iterator = response.body ? response.body[Symbol.asyncIterator]() : null;
+        const first = iterator ? await iterator.next() : { done: true };
+        const firstChunk = first.done ? Buffer.alloc(0) : Buffer.from(first.value);
+        const contentType = allowedImageType(response.headers.get('content-type')) || sniffImageType(firstChunk);
+        if (!contentType) {
+            await iterator?.return?.().catch(() => {});
+            return res.status(415).type('text/plain').send('The image address did not return an image');
+        }
+
         res.set('Content-Type', contentType);
         res.set('Access-Control-Allow-Origin', '*');
         res.set('Cache-Control', 'public, max-age=86400'); // Cache for 24 hours
 
-        // Efficiently pipe the response body
-        if (response.body) {
-            // response.body is an AsyncIterable in standard fetch/undici
-            // Readable.from converts it to a Node.js Readable stream
-            const stream = Readable.from(response.body);
-            stream.pipe(res);
-        } else {
-            res.end();
-        }
+        if (first.done) return res.end();
+        const stream = Readable.from(prependResponseChunk(firstChunk, iterator), { objectMode: false });
+        await pipeline(stream, res);
 
     } catch (err) {
+        if (res.headersSent) {
+            res.destroy(err);
+            return;
+        }
         logSafeError('Image proxy error:', err);
-        res.status(err.statusCode || 500).send(err.statusCode ? err.message : 'Image proxy error');
+        res.status(err.statusCode || 500).type('text/plain').send(err.statusCode ? err.message : 'Image proxy error');
     }
 });
 

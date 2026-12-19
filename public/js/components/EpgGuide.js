@@ -211,7 +211,7 @@ class EpgGuide {
             this.container.innerHTML = `
         <div class="empty-state">
           <p>Error loading EPG</p>
-          <p class="hint">${err.message}</p>
+          <p class="hint">${escapeHtml(err.message)}</p>
         </div>
       `;
         }
@@ -408,7 +408,7 @@ class EpgGuide {
             return;
         }
         if (this.loadError) {
-            this.container.innerHTML = `<div class="empty-state"><p>Error loading EPG</p><p class="hint">${this.loadError}</p></div>`;
+            this.container.innerHTML = `<div class="empty-state"><p>Error loading EPG</p><p class="hint">${escapeHtml(this.loadError)}</p></div>`;
             return;
         }
 
@@ -467,7 +467,7 @@ class EpgGuide {
             }
 
             optionsHtml += `<option value="" ${currentValue === '' ? 'selected' : ''}>All Groups</option>`;
-            optionsHtml += groups.map(g => `<option value="${g}" ${g === currentValue ? 'selected' : ''}>${g}</option>`).join('');
+            optionsHtml += groups.map(g => `<option value="${escapeHtml(g)}" ${g === currentValue ? 'selected' : ''}>${escapeHtml(g)}</option>`).join('');
 
             this.groupSelect.innerHTML = optionsHtml;
         } else if (this.groupSelect) {
@@ -666,9 +666,9 @@ class EpgGuide {
             <button class="favorite-btn ${isFavorite ? 'active' : ''}" title="${isFavorite ? 'Remove from Favorites' : 'Add to Favorites'}">
               ${isFavorite ? Icons.favorite : Icons.favoriteOutline}
             </button>
-            <img class="epg-channel-logo" src="${logo}" 
+            <img class="epg-channel-logo" src="${escapeHtml(logo)}" 
                  alt="" onerror="this.onerror=null;this.src='img/placeholder.png'">
-            <span class="epg-channel-name">${name}</span>
+            <span class="epg-channel-name">${escapeHtml(name)}</span>
             <div class="resize-handle"></div>
           </div>
           <div class="epg-programs">
@@ -731,7 +731,7 @@ class EpgGuide {
         }
 
         // Update DOM (All matching buttons in EPG)
-        const rows = this.container.querySelectorAll(`.epg-channel-row[data-channel-id="${channelId}"][data-source-id="${sourceId}"]`);
+        const rows = this.container.querySelectorAll(`.epg-channel-row[data-channel-id="${escapeSelectorValue(channelId)}"][data-source-id="${escapeSelectorValue(sourceId)}"]`);
         rows.forEach(row => {
             const btn = row.querySelector('.favorite-btn');
             if (btn) {
@@ -814,7 +814,7 @@ class EpgGuide {
         }
 
         // Update DOM (All instances in EPG)
-        const rows = this.container.querySelectorAll(`.epg-channel-row[data-channel-id="${channelId}"][data-source-id="${sourceId}"]`);
+        const rows = this.container.querySelectorAll(`.epg-channel-row[data-channel-id="${escapeSelectorValue(channelId)}"][data-source-id="${escapeSelectorValue(sourceId)}"]`);
         rows.forEach(row => {
             const btn = row.querySelector('.favorite-btn');
             if (btn) {
@@ -863,12 +863,6 @@ class EpgGuide {
         return startMs >= now - days * 24 * 60 * 60 * 1000;
     }
 
-    static escapeHtml(value) {
-        return String(value ?? '').replace(/[&<>"']/g, character => ({
-            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-        })[character]);
-    }
-
     renderProgrammes(programmes, startTime, endTime, channel = null) {
         if (programmes.length === 0) {
             const width = (endTime - startTime) / 60000 * this.pixelsPerMinute;
@@ -892,19 +886,18 @@ class EpgGuide {
             const width = (progEnd - progStart) / 60000 * this.pixelsPerMinute;
             const isCurrent = new Date(prog.start) <= now && new Date(prog.stop) > now;
             const catchup = EpgGuide.isCatchupAvailable(channel, prog.start, now.getTime());
-            const escape = EpgGuide.escapeHtml;
             const classes = ['epg-program', isCurrent ? 'current' : '', catchup ? 'catchup' : '']
                 .filter(Boolean).join(' ');
 
             html += `
         <div class="${classes}"
              style="width: ${width}px;"
-             data-title="${escape(prog.title)}"
-             data-description="${escape(prog.description)}"
-             data-start="${escape(prog.start)}"
-             data-stop="${escape(prog.stop)}"
+             data-title="${escapeHtml(prog.title || '')}"
+             data-description="${escapeHtml(prog.description || '')}"
+             data-start="${escapeHtml(prog.start)}"
+             data-stop="${escapeHtml(prog.stop)}"
              ${catchup ? 'title="Available to watch from the provider archive"' : ''}>
-          <div class="epg-program-title">${escape(prog.title || 'Unknown')}</div>
+          <div class="epg-program-title">${escapeHtml(prog.title || 'Unknown')}</div>
           <div class="epg-program-time">
             ${catchup ? '<span class="epg-catchup-badge" aria-label="Catch-up available">↺</span>' : ''}
             ${new Date(prog.start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}

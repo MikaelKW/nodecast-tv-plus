@@ -3001,11 +3001,11 @@ class WatchPage {
         if (!this.recommendedGrid) return;
 
         this.recommendedGrid.innerHTML = movies.map(movie => `
-            <div class="watch-recommended-card" data-id="${movie.stream_id}" data-source="${sourceId}">
-                <img src="${movie.stream_icon || movie.cover || 'img/placeholder.png'}"
-                     alt="${movie.name}" 
+            <div class="watch-recommended-card" data-id="${escapeHtml(movie.stream_id)}" data-source="${escapeHtml(sourceId)}">
+                <img src="${escapeHtml(movie.stream_icon || movie.cover || 'img/placeholder.png')}"
+                     alt="${escapeHtml(movie.name)}" 
                      onerror="this.onerror=null;this.src='img/placeholder.png'" loading="lazy">
-                <p>${movie.name}</p>
+                <p>${escapeHtml(movie.name)}</p>
             </div>
         `).join('');
 
@@ -3063,8 +3063,8 @@ class WatchPage {
                         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon">
                             <path d="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z"/>
                         </svg>
-                        <span class="watch-season-name">Season ${seasonNum}</span>
-                        <span class="watch-season-count">${episodes.length} episodes</span>
+                        <span class="watch-season-name">Season ${escapeHtml(seasonNum)}</span>
+                        <span class="watch-season-count">${escapeHtml(episodes.length)} episodes</span>
                     </div>
                     <div class="watch-episode-list">
                         ${episodes.map(ep => {
@@ -3072,13 +3072,13 @@ class WatchPage {
                     parseInt(ep.episode_num) === parseInt(this.currentEpisode);
                 return `
                                 <div class="watch-episode-item ${isActive ? 'active' : ''}" 
-                                     data-episode-id="${ep.id}" 
-                                     data-season="${seasonNum}"
-                                     data-episode="${ep.episode_num}"
-                                     data-container="${ep.container_extension || 'mp4'}">
-                                    <span class="watch-episode-num">E${ep.episode_num}</span>
-                                    <span class="watch-episode-title">${ep.title || `Episode ${ep.episode_num}`}</span>
-                                    <span class="watch-episode-duration">${ep.duration || ''}</span>
+                                     data-episode-id="${escapeHtml(ep.id)}" 
+                                     data-season="${escapeHtml(seasonNum)}"
+                                     data-episode="${escapeHtml(ep.episode_num)}"
+                                     data-container="${escapeHtml(ep.container_extension || 'mp4')}">
+                                    <span class="watch-episode-num">E${escapeHtml(ep.episode_num)}</span>
+                                    <span class="watch-episode-title">${escapeHtml(ep.title || `Episode ${ep.episode_num}`)}</span>
+                                    <span class="watch-episode-duration">${escapeHtml(ep.duration || '')}</span>
                                 </div>
                             `;
             }).join('')}
