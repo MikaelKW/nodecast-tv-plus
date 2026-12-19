@@ -27,7 +27,7 @@ test.beforeEach(async ({ page }) => {
         body: '<main id="page-home"></main>'
     }));
     await page.goto('/watch-history-harness');
-    for (const file of ['basePath.js', 'pages/HomePage.js', 'pages/WatchPage.js']) {
+    for (const file of ['basePath.js', 'htmlEscape.js', 'pages/HomePage.js', 'pages/WatchPage.js']) {
         await page.addScriptTag({ path: path.join(__dirname, '../../public/js', file) });
     }
     await page.evaluate(records => {
