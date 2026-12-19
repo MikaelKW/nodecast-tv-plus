@@ -533,6 +533,21 @@ An administrator can reset another account's second factors under **Settings > U
 
 Signing out ends that device's session on the server, so a copied session stops working. Changing a password or a second factor, or an administrator resetting second factors, signs the account out on every other device; the device that made the change stays signed in. **Account > Signed-in devices > Sign out other devices** does the same on request, and an administrator can sign an account out on every device from **Settings > Users > Edit**. Sessions created before v2.8.1 are not accepted after the update, so every account signs in once.
 
+### Requiring two-factor authentication
+
+Administrators can require a second factor for local accounts under **Settings > Users** with **Require two-factor authentication for local accounts**. The setting is off by default. Changing it requires the administrator's current password and second factor.
+
+When it is on:
+
+- Local accounts without a passkey or authenticator app, including existing accounts, see the MFA prompt without **Skip** after signing in and can only open **Account security** until they add one. The server refuses other requests from these accounts with the error code `MFA_ENROLLMENT_REQUIRED`; signing out keeps working.
+- Accounts cannot remove their last passkey or authenticator app.
+- After an administrator resets an account's second factors, that account has to add a new one at its next sign-in.
+- SSO accounts are not affected and keep following the identity provider's policy.
+
+To prevent lockouts, the setting can only be turned on when at least one method is available (`TOTP_ENCRYPTION_KEY` is set, or passkeys are available through `APP_ORIGIN`), and only by an administrator who already has a passkey or authenticator app. If the server later starts without any available method, the saved setting is kept but not enforced until a method is available again. Resetting the general settings does not change it.
+
+Changes to this setting are not yet recorded in the sign-in activity log.
+
 SSO accounts use the identity provider's authentication and MFA policy.
 
 ## Sign-in activity log
