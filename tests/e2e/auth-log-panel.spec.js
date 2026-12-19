@@ -318,3 +318,17 @@ test('mixed activity overflow has no invented account or completed-sign-in outco
     expect(await page.evaluate(() => window.__activityXss)).toBeUndefined();
     await expect(page.locator('.auth-log-details dt').filter({ hasText: /^Reasons$/ })).toHaveCount(0);
 });
+
+test('grouped events that could not be saved yet are reported instead of silently missing', async ({ page }) => {
+    await openPanel(page);
+    const status = page.locator('#auth-log-status');
+    await page.evaluate(value => window.panel.render({ entries: [value], total: 1, page: 1, pages: 1,
+        pendingGroupedEvents: 12 }), entry({}));
+    await expect(status).toContainText('12 recently grouped events could not be saved yet');
+    await page.evaluate(() => window.panel.render({ entries: [], total: 0, page: 1, pages: 1, pendingGroupedEvents: 3 }));
+    await expect(status).toContainText('No sign-in activity matches these filters.');
+    await expect(status).toContainText('3 recently grouped events');
+    await page.evaluate(value => window.panel.render({ entries: [value], total: 1, page: 1, pages: 1,
+        pendingGroupedEvents: 0 }), entry({}));
+    await expect(status).toHaveText('');
+});
