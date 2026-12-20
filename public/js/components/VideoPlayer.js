@@ -54,7 +54,7 @@ class VideoPlayer {
             this.releasePlaybackLease();
         });
         // A media Stop key can arrive before the async settings load finishes.
-        document.addEventListener('keydown', event => {
+        window.addEventListener('keydown', event => {
             if (event.key !== 'MediaStop' || this.app?.currentPage !== 'live') return;
             event.preventDefault();
             this.stop();
