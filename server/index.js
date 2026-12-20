@@ -86,6 +86,8 @@ app.use(auth.migrateLegacyAuthCookie);
 app.use(passport.initialize());
 app.use(passport.session());
 
+const hlsBrowserScript = require.resolve('hls.js/dist/hls.min.js');
+app.get('/vendor/hls.min.js', (_req, res) => res.sendFile(hlsBrowserScript, { maxAge: '1h' }));
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
 // FFMPEG Configuration (optional - for transcoding support)
