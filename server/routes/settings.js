@@ -4,6 +4,7 @@ const { settings, getDefaultSettings } = require('../db');
 const syncService = require('../services/syncService');
 const releaseUpdates = require('../services/releaseUpdates');
 const auth = require('../auth');
+const { SettingsValidationError } = require('../settingsSchema');
 
 function createRouter({ authService = auth, releaseUpdateService = releaseUpdates } = {}) {
     const router = express.Router();
@@ -39,12 +40,6 @@ router.get('/', async (req, res) => {
 router.put('/', authService.requireAdmin, async (req, res) => {
     try {
         const updates = req.body;
-        if (
-            Object.prototype.hasOwnProperty.call(updates, 'automaticUpdateChecks')
-            && typeof updates.automaticUpdateChecks !== 'boolean'
-        ) {
-            return res.status(400).json({ error: 'automaticUpdateChecks must be true or false' });
-        }
         const updatedSettings = await settings.update(updates);
 
         // If sync interval changed, restart the server-side sync timer
@@ -59,6 +54,9 @@ router.put('/', authService.requireAdmin, async (req, res) => {
 
         res.json(updatedSettings);
     } catch (err) {
+        if (err instanceof SettingsValidationError) {
+            return res.status(400).json({ error: err.message, setting: err.setting });
+        }
         console.error('Error updating settings:', err);
         res.status(500).json({ error: err.message });
     }

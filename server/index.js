@@ -307,6 +307,12 @@ app.get('*', (req, res) => {
 });
 
 // Error handling
+app.use('/api/settings', (err, req, res, next) => {
+    if (req.method === 'PUT' && req.path === '/' && err.type === 'entity.parse.failed') {
+        return res.status(400).json({ error: 'Settings must be a valid JSON object.', setting: 'settings' });
+    }
+    next(err);
+});
 app.use((err, req, res, next) => {
     console.error('Server error:', err);
     res.status(500).json({ error: 'Internal server error' });

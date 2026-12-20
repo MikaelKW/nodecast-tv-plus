@@ -1,0 +1,120 @@
+const { validateHeaderValue } = require('node:http');
+const {
+    MIN_RETENTION_DAYS, MAX_RETENTION_DAYS, MIN_MAX_ENTRIES, MAX_MAX_ENTRIES
+} = require('./services/authAudit');
+
+const NAVIGATION_PAGES = Object.freeze(['home', 'live', 'guide', 'movies', 'series']);
+const HOUR_MS = 60 * 60 * 1000;
+const MAX_SYNC_INTERVAL_HOURS = Math.floor((2 ** 31 - 1) / HOUR_MS);
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const isBoolean = value => typeof value === 'boolean';
+
+function intervalHours(value) {
+    const hours = typeof value === 'string' && /^\d+$/.test(value.trim()) ? Number(value) : value;
+    return Number.isInteger(hours) && hours >= 0 && hours <= MAX_SYNC_INTERVAL_HOURS ? hours : null;
+}
+
+function isUserAgent(value) {
+    if (typeof value !== 'string') return false;
+    try {
+        validateHeaderValue('User-Agent', value);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+function boolean() {
+    return { accepts: isBoolean, description: 'must be true or false' };
+}
+
+function integer(min, max = Number.MAX_SAFE_INTEGER) {
+    return {
+        accepts: value => Number.isSafeInteger(value) && value >= min && value <= max,
+        description: max === Number.MAX_SAFE_INTEGER
+            ? `must be a whole number greater than or equal to ${min}`
+            : `must be a whole number from ${min} to ${max}`
+    };
+}
+
+function choice(values) {
+    return { accepts: value => values.includes(value), description: `must be one of: ${values.join(', ')}` };
+}
+
+const fieldRules = Object.freeze({
+    arrowKeysChangeChannel: boolean(),
+    overlayDuration: integer(1, 30),
+    defaultVolume: integer(0, 100),
+    rememberVolume: boolean(),
+    lastVolume: integer(0, 100),
+    autoPlayNextEpisode: boolean(),
+    forceProxy: boolean(),
+    forceTranscode: boolean(),
+    forceVideoTranscode: boolean(),
+    forceRemux: boolean(),
+    autoTranscode: boolean(),
+    streamFormat: choice(['m3u8', 'ts']),
+    epgRefreshInterval: {
+        accepts: value => intervalHours(value) !== null,
+        description: `must be a whole number of hours from 0 to ${MAX_SYNC_INTERVAL_HOURS}`
+    },
+    automaticUpdateChecks: boolean(),
+    userAgentPreset: choice(['chrome', 'vlc', 'tivimate', 'custom']),
+    userAgentCustom: { accepts: isUserAgent, description: 'must be a valid single-line User-Agent string' },
+    hwEncoder: choice(['auto', 'nvenc', 'amf', 'qsv', 'vaapi', 'software']),
+    maxResolution: choice(['480p', '720p', '1080p', '4k']),
+    quality: choice(['low', 'medium', 'high']),
+    audioMixPreset: choice(['auto', 'itu', 'night', 'cinematic', 'passthrough']),
+    probeCacheTTL: integer(0),
+    seriesProbeCacheDays: integer(0),
+    // Retained for compatibility with data and clients from older releases.
+    epgDays: integer(0),
+    upscaleEnabled: boolean(),
+    upscaleMethod: choice(['hardware', 'software']),
+    upscaleTarget: choice(['720p', '1080p', '4k']),
+    authLogRetentionDays: integer(MIN_RETENTION_DAYS, MAX_RETENTION_DAYS),
+    authLogMaxEntries: integer(MIN_MAX_ENTRIES, MAX_MAX_ENTRIES)
+});
+
+class SettingsValidationError extends Error {
+    constructor(setting, description) {
+        super(`${setting} ${description}`);
+        this.setting = setting;
+    }
+}
+
+function validateNavigation(value) {
+    if (!isRecord(value)) throw new SettingsValidationError('navigation', 'must be an object');
+    for (const [key, field] of Object.entries(value)) {
+        const name = `navigation.${key}`;
+        if (key === 'landingPage') {
+            if (!NAVIGATION_PAGES.includes(field)) {
+                throw new SettingsValidationError(name, choice(NAVIGATION_PAGES).description);
+            }
+        } else if (key === 'visibleTabs') {
+            if (!isRecord(field)) throw new SettingsValidationError(name, 'must be an object');
+            for (const [tab, visible] of Object.entries(field)) {
+                const tabName = `${name}.${tab}`;
+                if (!NAVIGATION_PAGES.includes(tab)) throw new SettingsValidationError(tabName, 'is not a recognized setting');
+                if (!isBoolean(visible)) throw new SettingsValidationError(tabName, 'must be true or false');
+            }
+        } else {
+            throw new SettingsValidationError(name, 'is not a recognized setting');
+        }
+    }
+}
+
+function validateSettingsPatch(patch) {
+    if (!isRecord(patch)) throw new SettingsValidationError('settings', 'must be an object');
+    for (const [key, value] of Object.entries(patch)) {
+        if (key === 'navigation') {
+            validateNavigation(value);
+            continue;
+        }
+        if (!Object.hasOwn(fieldRules, key)) throw new SettingsValidationError(key, 'is not a recognized setting');
+        const rule = fieldRules[key];
+        if (!rule.accepts(value)) throw new SettingsValidationError(key, rule.description);
+    }
+}
+
+module.exports = { HOUR_MS, intervalHours, NAVIGATION_PAGES, SettingsValidationError, validateSettingsPatch };
