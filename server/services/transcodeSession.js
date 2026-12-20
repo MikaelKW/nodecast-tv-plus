@@ -39,6 +39,22 @@ const SESSION_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes idle timeout
 // keeps intentional paused playback alive while still reclaiming abandoned tabs.
 const PLAYBACK_LEASE_TIMEOUT_MS = 150 * 1000;
 const SEGMENT_DURATION = 4; // seconds per HLS segment
+
+// Rockchip MPP bitrates (kbit/s) per output height and quality.
+const RKMPP_BITRATES = {
+    2160: { high: 20000, medium: 14000, low: 9000 },
+    1080: { high: 8000, medium: 5000, low: 3000 },
+    720: { high: 5000, medium: 3000, low: 1800 },
+    480: { high: 2500, medium: 1500, low: 900 }
+};
+
+function rkmppBitrateKbps(height, quality) {
+    const row = height >= 2160 ? RKMPP_BITRATES[2160]
+        : height >= 1080 ? RKMPP_BITRATES[1080]
+            : height >= 720 ? RKMPP_BITRATES[720]
+                : RKMPP_BITRATES[480];
+    return row[quality] || row.medium;
+}
 const CLEANUP_INTERVAL_MS = 15 * 1000;
 const MAX_ACTIVE_SESSIONS = 12;
 const MAX_ACTIVE_SESSIONS_PER_USER = 4;
@@ -509,6 +525,9 @@ class TranscodeSession extends EventEmitter {
                 // AMD AMF (no hwaccel input, AMF is encode-only)
                 // Decode on CPU, encode on GPU
                 break;
+            case 'rkmpp':
+                // Rockchip MPP: decode and scale on the CPU, encode in hardware.
+                break;
             case 'software':
             case 'auto':
             default:
@@ -544,6 +563,9 @@ class TranscodeSession extends EventEmitter {
                 break;
             case 'qsv':
                 this.addQsvEncoderArgs(args, resolution, qp.qsv);
+                break;
+            case 'rkmpp':
+                this.addRkmppEncoderArgs(args, resolution, quality);
                 break;
             case 'software':
             case 'auto':
@@ -609,7 +631,8 @@ class TranscodeSession extends EventEmitter {
                 case 'qsv':
                     return `scale_qsv=w=-2:h=${effectiveHeight}:format=nv12`;
                 case 'amf':
-                    // AMF uses CPU decode, so use software scale
+                case 'rkmpp':
+                    // AMF and Rockchip MPP use CPU decode, so use software scale
                     return useUpscale ? `scale=-2:${effectiveHeight}:flags=lanczos` : `scale=-2:${effectiveHeight}`;
                 case 'software':
                 default:
@@ -692,6 +715,31 @@ class TranscodeSession extends EventEmitter {
             '-look_ahead', '1',
             '-look_ahead_depth', '40',
             '-pix_fmt', 'yuv420p'      // Force 8-bit output for compatibility
+        );
+    }
+
+    /**
+     * Rockchip MPP encoder arguments (RK35xx, opt-in)
+     * The encoder is bitrate-controlled, so quality maps to a bitrate for the
+     * output height instead of a quantizer.
+     */
+    addRkmppEncoderArgs(args, height, quality) {
+        args.push('-vf', `${this.buildScaleFilter('rkmpp', height)},format=nv12`);
+
+        // Size the bitrate for the actual output height: a source below the
+        // cap keeps its resolution, as in buildScaleFilter.
+        const sourceHeight = Number(this.options.videoHeight);
+        const outputHeight = !this.options.upscaleEnabled && Number.isInteger(sourceHeight) && sourceHeight > 0
+            ? Math.min(height, sourceHeight)
+            : height;
+        const kbps = rkmppBitrateKbps(outputHeight, quality);
+        args.push(
+            '-c:v', 'h264_rkmpp',
+            '-rc', 'vbr',
+            '-b:v', `${kbps}k`,
+            '-maxrate', `${Math.round(kbps * 1.5)}k`,
+            '-bufsize', `${kbps * 2}k`,
+            '-g', '50'                 // Keyframe at least every 2 s at 25 fps
         );
     }
 

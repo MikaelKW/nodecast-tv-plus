@@ -28,7 +28,7 @@ NodeCast TV Plus is a player only. It does not include, sell, or provide televis
 - Smart direct play, remuxing, and FFmpeg transcoding for browser compatibility.
 - In-player quality limits, audio-track selection, preferred subtitle languages, and automatic subtitle modes.
 - Consistent subtitle rendering with customizable size, colors, background opacity, edge style, and vertical position, including a live appearance preview.
-- NVIDIA NVENC, AMD AMF, Intel Quick Sync, and VAAPI hardware acceleration where supported by the host.
+- NVIDIA NVENC, AMD AMF, Intel Quick Sync, and VAAPI hardware acceleration where supported by the host, plus opt-in Rockchip MPP encoding on RK35xx boards.
 - Local accounts with administrator/viewer roles, account-specific preferences, passkeys, TOTP two-factor authentication, recovery codes, and password safeguards.
 - Standards-based OIDC single sign-on with optional SSO-only mode.
 - Per-source visibility controls, configurable navigation, and light/dark/system themes.
@@ -414,7 +414,7 @@ All stream-processing options are under **Settings > Transcoding**.
 
 | Setting | Options | Purpose |
 | --- | --- | --- |
-| **Hardware Encoder** | Auto, NVENC, AMF, QSV, VAAPI, Software | Selects GPU or software encoding. Auto uses the best detected option. |
+| **Hardware Encoder** | Auto, NVENC, AMF, QSV, VAAPI, Rockchip MPP, Software | Selects GPU or software encoding. Auto uses the best detected option and never selects Rockchip MPP. |
 | **Max Resolution** | 4K, 1080p, 720p, 480p | Best-effort upper limit for transcoded output. Lower values reduce processing and bandwidth. |
 | **Quality Preset** | High, Medium, Low | Balances picture quality against CPU/GPU work and bandwidth. |
 | **Audio Mix Preset** | Auto, ITU, Night Mode, Cinematic, Passthrough | Controls how multi-channel audio is converted for browser playback. |
@@ -465,6 +465,17 @@ For NVIDIA NVENC, install the [NVIDIA Container Toolkit](https://docs.nvidia.com
               count: 1
               capabilities: [gpu, utility, video, compute]
 ```
+
+For Rockchip MPP on RK35xx boards (arm64 image only), the host must run a Rockchip vendor (BSP) kernel that provides `/dev/mpp_service`. Mainline kernels do not. Add:
+
+```yaml
+    devices:
+      - /dev/mpp_service:/dev/mpp_service
+      - /dev/dri:/dev/dri
+      - /dev/dma_heap:/dev/dma_heap
+```
+
+`privileged` is not required. Rockchip MPP is reported under **Settings > Transcoding** only after a short test encode succeeds, and it is used only when **Hardware Encoder** is set to **Rockchip MPP**. Video is decoded and scaled on the CPU and encoded to H.264 in hardware. Quality settings map to bitrates for the output resolution. Rockchip MPP's own messages appear in the log only for that test encode; set `mpp_syslog_perror=1` in the container environment to see them for every FFmpeg run.
 
 Recreate the container, then check **Settings > Transcoding** for detected hardware. Availability depends on the host, drivers, container runtime, and codecs involved.
 

@@ -91,7 +91,7 @@ function getDefaultSettings() {
     userAgentPreset: 'chrome',    // chrome | vlc | tivimate | custom
     userAgentCustom: '',          // Custom UA string when preset is 'custom'
     // Transcoding settings
-    hwEncoder: 'auto',            // auto | nvenc | amf | qsv | vaapi | software
+    hwEncoder: 'auto',            // auto | nvenc | amf | qsv | vaapi | rkmpp | software
     maxResolution: '1080p',       // 4k | 1080p | 720p | 480p
     quality: 'medium',            // high | medium | low
     audioMixPreset: 'auto',       // auto | itu | night | cinematic | passthrough

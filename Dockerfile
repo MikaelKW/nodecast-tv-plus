@@ -57,6 +57,9 @@ RUN echo "Refreshing media build packages for ${RUNTIME_REFRESH}" \
     && if [ "$TARGETARCH" = "amd64" ]; then \
         apt-get install -y --no-install-recommends libvpl-dev; \
     fi \
+    && if [ "$TARGETARCH" = "arm64" ]; then \
+        apt-get install -y --no-install-recommends cmake; \
+    fi \
     && rm -rf /var/lib/apt/lists/*
 
 # Always refresh build packages, but key compilation on their actual contents.
@@ -135,6 +138,11 @@ COPY . .
 # Expose the immutable build revision to the local diagnostics view.
 ARG NODECAST_REVISION=unknown
 ENV NODECAST_REVISION=${NODECAST_REVISION}
+
+# The arm64 FFmpeg includes Rockchip MPP, which reports its hardware probe on
+# every start. Keep those messages out of the media tool output; Rockchip MPP
+# detection turns them back on for its own test encode.
+ENV mpp_syslog_perror=0
 
 # Create data and cache directories
 RUN mkdir -p /app/data /app/transcode-cache && chmod 777 /app/transcode-cache \

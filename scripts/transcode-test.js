@@ -408,6 +408,33 @@ async function main() {
     });
     assert.equal(upscaled.buildScaleFilter('software', 1080), 'scale=-2:1080:flags=lanczos');
 
+    // Rockchip MPP: CPU decode and scale, hardware encode with a bitrate sized
+    // to the actual output height, and no hardware input acceleration.
+    const rkmppSession = new TranscodeSession('https://example.com/source', {
+        hwEncoder: 'rkmpp',
+        maxResolution: '1080p',
+        videoHeight: 720,
+        quality: 'medium'
+    });
+    const rkmppArgs = rkmppSession.buildFFmpegArgs();
+    const rkmppValue = flag => rkmppArgs[rkmppArgs.indexOf(flag) + 1];
+    assert.equal(rkmppValue('-c:v'), 'h264_rkmpp');
+    assert.equal(rkmppValue('-vf'), 'scale=-2:720,format=nv12');
+    assert.equal(rkmppValue('-b:v'), '3000k', 'A 720p source capped at 1080p uses the 720p bitrate.');
+    assert.equal(rkmppValue('-maxrate'), '4500k');
+    assert.equal(rkmppValue('-bufsize'), '6000k');
+    assert.equal(rkmppValue('-g'), '50');
+    assert.equal(rkmppArgs.includes('-hwaccel'), false, 'Rockchip MPP decodes on the CPU.');
+
+    const rkmppHigh = new TranscodeSession('https://example.com/source', {
+        hwEncoder: 'rkmpp',
+        maxResolution: '1080p',
+        videoHeight: 2160,
+        quality: 'high'
+    }).buildFFmpegArgs();
+    assert.equal(rkmppHigh[rkmppHigh.indexOf('-b:v') + 1], '8000k');
+    assert.equal(rkmppHigh[rkmppHigh.indexOf('-vf') + 1], 'scale=-2:1080,format=nv12');
+
     const mediaPath = path.join(testRoot, 'sample.mp4');
     try {
         const generated = spawnSync(ffmpegPath, [
