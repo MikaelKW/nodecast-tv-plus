@@ -1,6 +1,6 @@
 const { validateHeaderValue } = require('node:http');
 const {
-    MIN_RETENTION_DAYS, MAX_RETENTION_DAYS, MIN_MAX_ENTRIES, MAX_MAX_ENTRIES
+    MIN_RETENTION_DAYS, MAX_RETENTION_DAYS, MIN_MAX_ENTRIES, MAX_MAX_ENTRIES, normalizeRetentionSettings
 } = require('./services/authAudit');
 
 const NAVIGATION_PAGES = Object.freeze(['home', 'live', 'guide', 'movies', 'series']);
@@ -117,4 +117,39 @@ function validateSettingsPatch(patch) {
     }
 }
 
-module.exports = { HOUR_MS, intervalHours, NAVIGATION_PAGES, SettingsValidationError, validateSettingsPatch };
+function repairNavigation(value) {
+    const repaired = {};
+    if (NAVIGATION_PAGES.includes(value.landingPage)) repaired.landingPage = value.landingPage;
+    if (isRecord(value.visibleTabs)) {
+        repaired.visibleTabs = Object.fromEntries(Object.entries(value.visibleTabs)
+            .filter(([tab, visible]) => NAVIGATION_PAGES.includes(tab) && isBoolean(visible)));
+    }
+    return repaired;
+}
+
+function repairStoredSettings(stored, defaults) {
+    if (!isRecord(stored)) return defaults;
+    const repaired = {};
+    for (const [key, value] of Object.entries(stored)) {
+        if (key === 'navigation') {
+            repaired.navigation = isRecord(value) ? repairNavigation(value) : defaults.navigation;
+        } else if (Object.hasOwn(fieldRules, key)) {
+            if (fieldRules[key].accepts(value)) {
+                repaired[key] = value;
+            } else if (
+                (key === 'authLogRetentionDays' || key === 'authLogMaxEntries')
+                && (typeof value === 'number' || (typeof value === 'string' && value.trim() !== ''))
+            ) {
+                // Preserve the effective retention policy old versions applied to numeric values.
+                repaired[key] = normalizeRetentionSettings({ [key]: value })[key];
+            } else if (Object.hasOwn(defaults, key)) {
+                repaired[key] = defaults[key];
+            }
+        }
+    }
+    return repaired;
+}
+
+module.exports = {
+    HOUR_MS, intervalHours, NAVIGATION_PAGES, SettingsValidationError, validateSettingsPatch, repairStoredSettings
+};

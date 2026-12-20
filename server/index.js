@@ -321,6 +321,13 @@ app.use((err, req, res, next) => {
 server = app.listen(PORT, async () => {
     console.log(`NodeCast TV Plus server running on http://localhost:${PORT}`);
 
+    // Repair old settings before plugins, sign-in and background consumers.
+    try {
+        if (await database.settings.repairStored()) console.log('[Settings] Saved settings updated to supported values.');
+    } catch {
+        console.warn('[Settings] Saved settings could not be checked or updated.');
+    }
+
     // Load plugins
     await loadPlugins().catch(err => {
         console.error('Plugin initialization failed:', err);

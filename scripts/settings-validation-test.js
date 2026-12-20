@@ -91,3 +91,60 @@ test('HTTP settings validation rejects whole invalid saves without rescheduling 
     assert.equal(restart.mock.callCount(), 1);
     assert.equal(prune.mock.callCount(), 1);
 });
+
+test('valid sparse settings are left on disk without an unnecessary rewrite', async () => {
+    const file = path.join(directory, 'db.json');
+    const valid = {
+        epgDays: 5, epgRefreshInterval: '48', defaultVolume: 0,
+        navigation: { visibleTabs: { movies: false } }
+    };
+    const original = JSON.stringify({ settings: valid, nextId: 7 });
+    await fs.writeFile(file, original);
+    assert.equal(await store.settings.repairStored(), false);
+    assert.equal(await fs.readFile(file, 'utf8'), original);
+    const effective = await store.settings.get();
+    assert.equal(effective.epgRefreshInterval, '48');
+    assert.equal(effective.navigation.visibleTabs.movies, false);
+    assert.equal(effective.navigation.visibleTabs.home, true);
+});
+
+test('old settings are repaired once and unrelated saved data remains intact', async () => {
+    const file = path.join(directory, 'db.json');
+    const favorites = [{ source_id: 1, item_id: 'fixture', item_type: 'channel' }];
+    await fs.writeFile(file, JSON.stringify({
+        favorites, nextId: 7,
+        settings: {
+            defaultVolume: 0, quality: 'unsupported', overlayDuration: 0,
+            automaticUpdateChecks: false, epgRefreshInterval: 0, epgDays: 5,
+            authLogRetentionDays: '365', unknownOldSetting: true,
+            navigation: { landingPage: 'live', visibleTabs: { live: true, guide: 'no', extra: true } }
+        }
+    }));
+    assert.equal(await store.settings.repairStored(), true);
+    const repaired = await fs.readFile(file, 'utf8');
+    const record = JSON.parse(repaired);
+    assert.deepEqual(record.favorites, favorites);
+    assert.equal(record.nextId, 7);
+    assert.deepEqual(record.settings, {
+        defaultVolume: 0, quality: 'medium', overlayDuration: 5,
+        automaticUpdateChecks: false, epgRefreshInterval: 0, epgDays: 5,
+        authLogRetentionDays: 365,
+        navigation: { landingPage: 'live', visibleTabs: { live: true } }
+    });
+    assert.doesNotThrow(() => validateSettingsPatch(record.settings));
+    assert.equal(await store.settings.repairStored(), false);
+    assert.equal(await fs.readFile(file, 'utf8'), repaired);
+});
+
+test('a malformed settings section is replaced, but an unreadable database is not overwritten', async () => {
+    const file = path.join(directory, 'db.json');
+    await fs.writeFile(file, '{"settings":null,"nextId":7}');
+    assert.equal(await store.settings.repairStored(), true);
+    const repaired = JSON.parse(await fs.readFile(file, 'utf8'));
+    assert.deepEqual(repaired.settings, store.getDefaultSettings());
+    assert.equal(repaired.nextId, 7);
+    const damaged = '{"settings":';
+    await fs.writeFile(file, damaged);
+    await assert.rejects(store.settings.repairStored(), SyntaxError);
+    assert.equal(await fs.readFile(file, 'utf8'), damaged);
+});
