@@ -1,8 +1,9 @@
 const fs = require('fs/promises');
 const path = require('path');
 const { constants, existsSync, mkdirSync } = require('fs');
+const { isDeepStrictEqual } = require('node:util');
 const { normalizePreferences } = require('../public/js/components/SubtitlePreferences');
-const { NAVIGATION_PAGES, validateSettingsPatch } = require('./settingsSchema');
+const { NAVIGATION_PAGES, validateSettingsPatch, repairStoredSettings } = require('./settingsSchema');
 
 // Ensure data directory exists (sync is fine for startup)
 const dataDir = process.env.NODECAST_DATA_DIR
@@ -39,7 +40,7 @@ async function readDbForMutation() {
       sources: data.sources || [],
       hiddenItems: data.hiddenItems || [],
       favorites: data.favorites || [],
-      settings: data.settings || getDefaultSettings(),
+      settings: data.settings === undefined ? getDefaultSettings() : data.settings,
       users: data.users || [],
       nextId: data.nextId || 1
     };
@@ -448,6 +449,15 @@ const favorites = {
 
 // Settings operations
 const settings = {
+  async repairStored() {
+    return mutateDb(db => {
+      const repaired = repairStoredSettings(db.settings, getDefaultSettings());
+      if (isDeepStrictEqual(repaired, db.settings)) return { changed: false, result: false };
+      db.settings = repaired;
+      return { result: true };
+    });
+  },
+
   async get() {
     const db = await loadDb();
     const currentSettings = { ...getDefaultSettings(), ...db.settings };

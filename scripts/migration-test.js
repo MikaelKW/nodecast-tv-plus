@@ -60,7 +60,14 @@ const baselines = [
         image: 'ghcr.io/mikaelkw/nodecast-tv-plus@sha256:1eef6ffcb387e2c9cd3b4cd778b75f3d24e911edeca7637c33e61168247e4ca9',
         kind: 'plus',
         waitForStartup: true,
-        hasManagedSessions: true
+        hasManagedSessions: true,
+        additionalSettings: {
+            overlayDuration: 12,
+            epgRefreshInterval: '48',
+            automaticUpdateChecks: false,
+            authLogRetentionDays: 365,
+            navigation: { landingPage: 'live', visibleTabs: { movies: false } }
+        }
     }
 ];
 
@@ -469,7 +476,7 @@ async function runBaseline(baseline) {
         await request(baselineUrl, '/api/settings', {
             ...baselineAuth,
             method: 'PUT',
-            body: { maxResolution: '720p', forceProxy: true, epgDays: 5 }
+            body: { maxResolution: '720p', forceProxy: true, epgDays: 5, ...baseline.additionalSettings }
         });
         const source = await seedBaselineData(baselineContainer, {
             sourceName: `Migration fixture ${baseline.version}`,
@@ -569,6 +576,9 @@ async function runBaseline(baseline) {
         assert.equal(plusState.settings.maxResolution, baselineState.settings.maxResolution);
         assert.equal(plusState.settings.forceProxy, baselineState.settings.forceProxy);
         assert.equal(plusState.settings.epgDays, baselineState.settings.epgDays);
+        for (const key of Object.keys(baseline.additionalSettings || {})) {
+            assert.deepEqual(plusState.settings[key], baselineState.settings[key], `Upgrading must preserve ${key}`);
+        }
         assert.equal(plusState.sources.length, baselineState.sources.length);
         assert.equal(plusState.sources[0].name, baselineState.sources[0].name);
         assert.equal(plusState.sources[0].type, baselineState.sources[0].type);
