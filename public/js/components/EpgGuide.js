@@ -21,6 +21,8 @@ class EpgGuide {
         this.channelMap = new Map();
         this.nowChannelMap = new Map();
         this.fullEpgLoaded = false;
+        this.fullEpgGeneration = 0;
+        this.fullEpgRequest = null;
         this.currentDate = new Date();
         this.timeOffset = 0; // Hours offset from now
         this.pixelsPerMinute = 6.67; // Width scaling (30min = 200px)
@@ -160,6 +162,10 @@ class EpgGuide {
     async refreshNowPlayingIfVisible() {
         if (document.hidden) return false;
 
+        if (window.app?.currentPage === 'guide' && this.fullEpgLoaded) {
+            return this.loadEpg({ background: true });
+        }
+
         console.log('[EPG] Refreshing now-playing data from cache');
         await this.fetchNowPlaying();
         if (window.app?.channelList) {
@@ -190,21 +196,40 @@ class EpgGuide {
     /**
      * Load EPG data (server-side caching)
      */
-    async loadEpg(forceRefresh = false) {
-        this.isLoading = true;
-        this.loadError = null;
-        try {
+    loadEpg({ background = false } = {}) {
+        if (this.fullEpgRequest) return this.fullEpgRequest;
+        const task = this.loadFullGuide(background, this.fullEpgGeneration);
+        this.fullEpgRequest = task;
+        const release = () => {
+            if (this.fullEpgRequest === task) this.fullEpgRequest = null;
+        };
+        void task.then(release, release);
+        return task;
+    }
+
+    async loadFullGuide(background, generation) {
+        if (!background) {
+            this.isLoading = true;
+            this.loadError = null;
             this.container.innerHTML = '<div class="loading"></div>';
-            await this.fetchEpgData(forceRefresh);
+        }
+        try {
+            if (!await this.fetchEpgData(generation) || generation !== this.fullEpgGeneration) return false;
             this.fullEpgLoaded = true;
             this.lastRefreshTime = new Date();
             this.isLoading = false;
-            this.render();
+            if (!background || window.app?.currentPage === 'guide') this.render({ preserveScroll: background });
 
             if (!this._backgroundRefreshTimer) {
                 this.startBackgroundRefresh();
             }
+            return true;
         } catch (err) {
+            if (generation !== this.fullEpgGeneration) return false;
+            if (background) {
+                console.warn('[EPG] Keeping the current guide after a refresh error:', err);
+                return false;
+            }
             this.isLoading = false;
             this.loadError = 'Unable to load EPG data';
             console.error('Error loading EPG:', err);
@@ -214,14 +239,18 @@ class EpgGuide {
           <p class="hint">${escapeHtml(err.message)}</p>
         </div>
       `;
+            return false;
         }
     }
 
     /**
      * Fetch EPG data from sources
      */
-    async fetchEpgData() {
+    async fetchEpgData(generation = this.fullEpgGeneration) {
         const data = await this._fetchFromSources('full');
+        if (generation !== this.fullEpgGeneration) return false;
+        await this._loadFavorites();
+        if (generation !== this.fullEpgGeneration) return false;
         this.channels = data.channels;
         this.programmes = data.programmes;
         this.channelMap = this._indexChannels(this.channels);
@@ -236,7 +265,7 @@ class EpgGuide {
             channelProgrammes.sort((a, b) => new Date(a.start) - new Date(b.start));
         }
 
-        await this._loadFavorites();
+        return true;
     }
 
     async fetchNowPlaying() {
@@ -282,9 +311,10 @@ class EpgGuide {
             throw new Error('Failed to load EPG data from any source');
         }
 
-        return successful.reduce((merged, result) => {
+        return results.reduce((merged, result, index) => {
+            if (result.status !== 'fulfilled') return merged;
             for (const channel of result.value.channels || []) {
-                merged.channels.push(channel);
+                merged.channels.push(mode === 'now' ? { ...channel, guideSourceId: sources[index].id } : channel);
             }
             for (const programme of result.value.programmes || []) {
                 merged.programmes.push(programme);
@@ -361,7 +391,16 @@ class EpgGuide {
         return this.programmesByChannel.get(channelId) || [];
     }
 
+    async getStoredUpcoming(tvgId, channelName) {
+        const guideChannel = this._findEpgChannel(tvgId, channelName, this.nowChannelMap);
+        if (!guideChannel?.guideSourceId) return [];
+        return API.proxy.epg.getUpcoming(guideChannel.guideSourceId, guideChannel.id);
+    }
+
     invalidateFullGuide() {
+        this.fullEpgGeneration++;
+        this.fullEpgRequest = null;
+        this.isLoading = false;
         this.fullEpgLoaded = false;
         this.programmes = [];
         this.programmesByChannel = new Map();
@@ -402,7 +441,9 @@ class EpgGuide {
     /**
      * Render the EPG grid
      */
-    render() {
+    render({ preserveScroll = false } = {}) {
+        const scrollTop = preserveScroll ? this.scrollContainer?.scrollTop : 0;
+        const scrollLeft = preserveScroll ? this.scrollContainer?.scrollLeft : 0;
         if (this.isLoading) {
             this.container.innerHTML = '<div class="loading"></div>';
             return;
@@ -547,6 +588,7 @@ class EpgGuide {
         // Set up scroll handler for virtual scrolling (debounced for performance)
         this._scrollHandler = this.debounce(() => this.updateVisibleRows(), 16); // ~60fps
         this.scrollContainer.addEventListener('scroll', this._scrollHandler);
+        if (preserveScroll) this.scrollContainer.scrollTo(scrollLeft ?? 0, scrollTop ?? 0);
 
         // No need for horizontal scroll sync anymore - header is inside scroll container
 

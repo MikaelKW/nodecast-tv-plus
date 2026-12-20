@@ -511,6 +511,21 @@ router.get('/epg/:sourceId/now', (req, res) => {
     }
 });
 
+router.get('/epg/:sourceId/upcoming', limitCatalogueReads, async (req, res) => {
+    try {
+        const id = epgGuideData.normalizeSourceId(req.params.sourceId);
+        const source = await sources.getById(id);
+        if (!source?.enabled || source.contentVisibility?.live === false || !['epg', 'xtream'].includes(source.type)) {
+            return res.status(404).json({ error: 'Guide source not found' });
+        }
+        res.json(epgGuideData.getUpcoming(id, req.query.channelId));
+    } catch (err) {
+        if (err instanceof TypeError) return res.status(400).json({ error: err.message });
+        logSafeError('EPG upcoming error:', err);
+        res.status(500).json({ error: 'Database error' });
+    }
+});
+
 // Clear cache (kept for compatibility)
 router.delete('/cache/:sourceId', auth.requireAdmin, (req, res) => {
     try {

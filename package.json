@@ -64,7 +64,7 @@
         "test:content-visibility": "node scripts/content-visibility-test.js",
         "test:ffmpeg-binary": "node scripts/ffmpeg-binary-test.js",
         "test:content-group-state": "node scripts/content-group-state-test.js",
-        "test:epg-atomic": "node scripts/epg-atomic-refresh-test.js && node --test scripts/sync-timer-test.js",
+        "test:epg-atomic": "node scripts/epg-atomic-refresh-test.js && node --test scripts/sync-timer-test.js scripts/live-guide-refresh-test.js",
         "test:xmltv": "node scripts/xmltv-timestamp-test.js",
         "test:security": "node scripts/security-test.js",
         "test:resource-controls": "node scripts/resource-controls-test.js",
