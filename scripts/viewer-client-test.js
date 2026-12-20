@@ -23,7 +23,7 @@ function harness() {
                 update: async value => calls.saves.push(value) } }
     });
     context.window = context;
-    for (const file of ['components/SourceManager.js', 'components/VideoPlayer.js', 'app.js']) {
+    for (const file of ['components/SourceManager.js', 'components/VideoPlayer.js', 'pages/Settings.js', 'app.js']) {
         vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/js', file), 'utf8'), context);
     }
     const makePlayer = (role, id) => Object.assign(vm.runInContext('Object.create(VideoPlayer.prototype)', context), {
@@ -68,9 +68,8 @@ test('only administrators poll, repeated starts own one timer and stopping cance
 test('Viewer volume and mute survive reload without global writes or cross-account reuse', async () => {
     const { makePlayer, calls, storage } = harness();
     const a = makePlayer('viewer', 'a');
-    a.settings.lastVolume = 34;
     a.video.muted = true;
-    await a.saveSettings();
+    await a.saveSettings({ lastVolume: 34 });
     assert.equal(calls.saves.length, 0);
     assert.equal(storage.size, 1);
     const reloaded = makePlayer('viewer', 'a');
@@ -80,8 +79,7 @@ test('Viewer volume and mute survive reload without global writes or cross-accou
     const b = makePlayer('viewer', 'b');
     b.loadViewerVolume();
     assert.equal(b.settings.lastVolume, 80);
-    b.settings.lastVolume = 57;
-    await b.saveSettings();
+    await b.saveSettings({ lastVolume: 57 });
     reloaded.loadViewerVolume();
     assert.equal(reloaded.settings.lastVolume, 34);
     assert.equal(storage.size, 2);
@@ -91,9 +89,8 @@ test('Viewer volume and mute survive reload without global writes or cross-accou
 test('administrator saves and fallback remain intact, while disabled or invalid Viewer storage is ignored', async () => {
     const { makePlayer, calls, storage, context } = harness();
     const admin = makePlayer('admin', 'admin');
-    admin.settings.lastVolume = 61;
-    await admin.saveSettings();
-    assert.equal(calls.saves[0].lastVolume, 61);
+    await admin.saveSettings({ lastVolume: 61 });
+    assert.deepEqual(calls.saves[0], { lastVolume: 61 });
     const viewer = makePlayer('viewer', 'a');
     for (const value of ['broken', '{"lastVolume":101}', '{"lastVolume":-1}', '{"lastVolume":"50"}']) {
         storage.set(viewer.viewerVolumeStorageKey(), value);
@@ -103,18 +100,108 @@ test('administrator saves and fallback remain intact, while disabled or invalid 
     storage.set(viewer.viewerVolumeStorageKey(), '{"lastVolume":20,"muted":true}');
     viewer.settings.rememberVolume = false;
     viewer.loadViewerVolume();
-    await viewer.saveSettings();
+    await viewer.saveSettings({ lastVolume: 80 });
     assert.equal(viewer.settings.lastVolume, 80);
     assert.equal(calls.saves.length, 1);
     context.API.settings.update = async () => { throw new Error('Controlled unavailable server'); };
-    await admin.saveSettings();
+    await admin.saveSettings({ defaultVolume: 40 });
     assert.equal(JSON.parse(storage.get('nodecast_tv_player_settings')).lastVolume, 61);
+    assert.equal(JSON.parse(storage.get('nodecast_tv_player_settings')).defaultVolume, 40);
     context.API.settings.get = async () => { throw new Error('Controlled unavailable server'); };
     viewer.settings.rememberVolume = true;
     await viewer.loadSettingsFromServer();
     assert.equal(viewer.settings.lastVolume, 80, 'A Viewer does not reuse another account\'s legacy settings cache.');
     context.localStorage.setItem = () => { throw new Error('Storage unavailable'); };
-    await viewer.saveSettings();
+    await viewer.saveSettings({ lastVolume: 80 });
+});
+
+test('a save from a stale administrator tab keeps newer unrelated settings', async () => {
+    const { context, makePlayer } = harness();
+    const server = { maxResolution: '1080p', lastVolume: 80, epgRefreshInterval: '24', automaticUpdateChecks: true };
+    const writes = [];
+    context.API.settings.get = async () => ({ ...server, epgDays: 5 });
+    context.API.settings.update = async patch => {
+        writes.push(JSON.parse(JSON.stringify(patch)));
+        Object.assign(server, patch);
+    };
+    const first = makePlayer('admin', 'admin');
+    const stale = makePlayer('admin', 'admin');
+    await first.loadSettingsFromServer();
+    await stale.loadSettingsFromServer();
+    await first.saveSettings({ maxResolution: '720p' });
+    await context.API.settings.update({ automaticUpdateChecks: false });
+    await stale.saveSettings({ lastVolume: 0 });
+    await stale.saveSettings({ epgRefreshInterval: '0' });
+    assert.deepEqual(writes, [
+        { maxResolution: '720p' }, { automaticUpdateChecks: false }, { lastVolume: 0 }, { epgRefreshInterval: '0' }
+    ]);
+    assert.deepEqual(server, { maxResolution: '720p', lastVolume: 0, epgRefreshInterval: '0', automaticUpdateChecks: false });
+});
+
+test('the administrator playback volume control sends only lastVolume', () => {
+    const { calls, makePlayer } = harness();
+    const player = makePlayer('admin', 'admin');
+    const events = new Map();
+    player.video.addEventListener = (event, handler) => events.set(event, handler);
+    player.initCustomControls = () => {};
+    player.init();
+    assert.equal(player.video.volume, 0.8);
+
+    player.video.volume = 0;
+    events.get('volumechange')();
+    assert.deepEqual(JSON.parse(JSON.stringify(calls.saves)), [{ lastVolume: 0 }]);
+    assert.equal(player.settings.lastVolume, 0);
+});
+
+test('each player, source schedule and transcoding control sends only its own field', async () => {
+    const { context, calls, makePlayer } = harness();
+    const controls = new Map();
+    context.document.getElementById = id => {
+        if (!controls.has(id)) {
+            controls.set(id, {
+                value: '', checked: false, style: {}, events: new Map(),
+                addEventListener(event, handler) { this.events.set(event, handler); }
+            });
+        }
+        return controls.get(id);
+    };
+    const player = makePlayer('admin', 'admin');
+    const page = vm.runInContext('Object.create(SettingsPage.prototype)', context);
+    page.app = { player };
+    page.initPlayerSettings();
+    await page.initTranscodingSettings();
+    const cases = [
+        ['setting-arrow-keys', 'arrowKeysChangeChannel', false],
+        ['setting-overlay-duration', 'overlayDuration', '12', 12],
+        ['setting-default-volume', 'defaultVolume', '0', 0, 'input'],
+        ['setting-remember-volume', 'rememberVolume', false],
+        ['setting-autoplay-next', 'autoPlayNextEpisode', true],
+        ['epg-refresh-interval', 'epgRefreshInterval', '0'],
+        ['setting-hw-encoder', 'hwEncoder', 'software'],
+        ['setting-max-resolution', 'maxResolution', '720p'],
+        ['setting-quality', 'quality', 'high'],
+        ['setting-audio-mix', 'audioMixPreset', 'night'],
+        ['setting-upscale-enabled', 'upscaleEnabled', true],
+        ['setting-upscale-method', 'upscaleMethod', 'software'],
+        ['setting-upscale-target', 'upscaleTarget', '4k'],
+        ['setting-force-proxy-tc', 'forceProxy', false],
+        ['setting-auto-transcode-tc', 'autoTranscode', false],
+        ['setting-force-transcode-tc', 'forceTranscode', true],
+        ['setting-force-video-transcode-tc', 'forceVideoTranscode', true],
+        ['setting-force-remux-tc', 'forceRemux', true],
+        ['setting-stream-format-tc', 'streamFormat', 'ts'],
+        ['setting-user-agent-tc', 'userAgentPreset', 'custom'],
+        ['setting-user-agent-custom-tc', 'userAgentCustom', '']
+    ];
+    for (const [id, key, value, expected = value, event = 'change'] of cases) {
+        const control = controls.get(id);
+        control[typeof value === 'boolean' ? 'checked' : 'value'] = value;
+        const previousWrites = calls.saves.length;
+        control.events.get(event)();
+        assert.equal(calls.saves.length, previousWrites + 1, id);
+        assert.deepEqual(JSON.parse(JSON.stringify(calls.saves.at(-1))), { [key]: expected }, id);
+        assert.equal(player.settings[key], expected, id);
+    }
 });
 
 test('App passes its authenticated role to both components and stops polling before sign-out', async () => {
