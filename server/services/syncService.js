@@ -1,5 +1,5 @@
 const { getDb, catalogueRevisions } = require('../db/sqlite');
-const { sources, settings, sourceConnectionRevision } = require('../db'); // For source config and settings
+const { sources, settings, getDefaultSettings, sourceConnectionRevision } = require('../db');
 const { createImportProgress } = require('./importProgress');
 const { isFatalStorageError } = require('./storageErrors');
 const { randomUUID } = require('node:crypto');
@@ -14,6 +14,22 @@ const { catalogueId } = require('./catalogueIdentity');
 const activeSyncs = new Set(); // sourceId
 const activeEpgSyncs = new Set(); // sourceId
 const epgSourceGenerations = new Map(); // sourceId -> deletion invalidation generation
+const HOUR_MS = 60 * 60 * 1000;
+const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
+const MAX_SYNC_INTERVAL_HOURS = Math.floor(MAX_TIMER_DELAY_MS / HOUR_MS);
+const DEFAULT_SYNC_INTERVAL_HOURS = Number(getDefaultSettings().epgRefreshInterval);
+
+function resolveSyncIntervalHours(value) {
+    const hours = typeof value === 'string' && /^\d+$/.test(value.trim())
+        ? Number(value)
+        : value;
+    // Keep schedules stored as strings by the UI or as numbers by earlier clients.
+    // An invalid delay must never reach Node's timer, which could run too frequently.
+    if (Number.isInteger(hours) && hours >= 0 && hours <= MAX_SYNC_INTERVAL_HOURS) {
+        return hours;
+    }
+    return DEFAULT_SYNC_INTERVAL_HOURS;
+}
 
 function normalizeChannelNumber(value) {
     if (value === null || value === undefined || String(value).trim() === '') return null;
@@ -70,17 +86,17 @@ class SyncService {
 
         // Get interval from settings
         const currentSettings = await settings.get();
-        const intervalHours = parseInt(currentSettings.epgRefreshInterval) || 24;
+        const intervalHours = resolveSyncIntervalHours(currentSettings.epgRefreshInterval);
 
         // If interval is 0, don't start timer (manual only mode)
-        if (intervalHours <= 0) {
+        if (intervalHours === 0) {
             console.log('[Sync] Auto-sync disabled (manual only mode)');
             this.stopSyncTimer();
             this._currentInterval = 0;
             return;
         }
 
-        const intervalMs = intervalHours * 60 * 60 * 1000;
+        const intervalMs = intervalHours * HOUR_MS;
 
         // Don't restart if interval hasn't changed and timer exists
         if (this._currentInterval === intervalHours && this._syncTimer) {
