@@ -431,7 +431,7 @@ class SettingsPage {
         const epgRefreshSelect = document.getElementById('epg-refresh-interval');
         if (epgRefreshSelect && this.app.player?.settings) {
             // Load saved value from player settings
-            epgRefreshSelect.value = this.app.player.settings.epgRefreshInterval || '24';
+            this.showSavedRefreshInterval(epgRefreshSelect, this.app.player.settings.epgRefreshInterval);
 
             // Save on change - server will restart its sync timer via PUT /api/settings
             epgRefreshSelect.addEventListener('change', () => {
@@ -439,6 +439,21 @@ class SettingsPage {
             });
         }
 
+    }
+
+    showSavedRefreshInterval(select, value) {
+        if (!select) return;
+        const hours = Number(value ?? '24');
+        const saved = Number.isSafeInteger(hours) && hours >= 0 ? String(hours) : '24';
+        select.querySelector('[data-saved-refresh-interval]')?.remove();
+        if (![...select.options].some(option => option.value === saved)) {
+            const option = document.createElement('option');
+            option.dataset.savedRefreshInterval = '';
+            option.value = saved;
+            option.textContent = `${saved} hours (saved interval)`;
+            select.add(option);
+        }
+        select.value = saved;
     }
 
     async initTranscodingSettings() {
@@ -1264,7 +1279,7 @@ class SettingsPage {
             if (forceTranscodeToggle) forceTranscodeToggle.checked = s.forceTranscode || false;
             if (forceRemuxToggle) forceRemuxToggle.checked = s.forceRemux || false;
             if (autoTranscodeToggle) autoTranscodeToggle.checked = s.autoTranscode || false;
-            if (epgRefreshSelect) epgRefreshSelect.value = s.epgRefreshInterval || '24';
+            this.showSavedRefreshInterval(epgRefreshSelect, s.epgRefreshInterval);
             if (streamFormatSelect) streamFormatSelect.value = s.streamFormat || 'm3u8';
 
             // User-Agent settings
