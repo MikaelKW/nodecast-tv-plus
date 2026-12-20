@@ -214,6 +214,7 @@ async function shutdown(signal) {
     }, Math.max(0, 8000 - (Date.now() - shutdownStartedAt)));
     forceExitTimer.unref();
     startupReadiness.stop();
+    syncService.stopSyncTimer();
     releaseUpdateService.stop();
     require('./services/mediaToolNetwork').stop().catch(() => {});
     authAudit.stopMaintenance();
@@ -361,6 +362,7 @@ server = app.listen(PORT, async () => {
 
     // Catalogue readiness is tracked independently of optional background work.
     Promise.resolve(startupReadiness.backgroundSync).then(async () => {
+        if (shuttingDown) return;
         // Start the server-side sync timer after initial sync
         await syncService.startSyncTimer().catch(console.error);
 
