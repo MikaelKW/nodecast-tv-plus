@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { performance } = require('node:perf_hooks');
 const { spawn } = require('node:child_process');
+const vm = require('node:vm');
 const Database = require('better-sqlite3');
 
 const projectRoot = path.join(__dirname, '..');
@@ -57,6 +58,8 @@ async function startServer(dataDirectory, port, secrets) {
             ...process.env,
             NODE_ENV: 'test',
             NODECAST_DATA_DIR: dataDirectory,
+            NODECAST_DISABLE_BACKGROUND_JOBS: 'true',
+            NODECAST_BASE_PATH: '',
             PORT: String(port),
             ...secrets,
             OIDC_ISSUER_URL: '',
@@ -66,7 +69,15 @@ async function startServer(dataDirectory, port, secrets) {
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true
     });
-    await waitForServer(`http://127.0.0.1:${port}`, child);
+    let stderr = '';
+    child.stdout.resume();
+    child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-4000); });
+    try {
+        await waitForServer(`http://127.0.0.1:${port}`, child);
+    } catch (error) {
+        await stopServer(child);
+        throw new Error(stderr ? `${error.message}\n${stderr}` : error.message, { cause: error });
+    }
     return child;
 }
 
@@ -128,8 +139,74 @@ function seedCatalogue(dataDirectory) {
                 );
             }
         }
+
+        const vodCategory = db.prepare(`INSERT INTO categories
+            (id, source_id, category_id, type, name, is_hidden) VALUES (?, ?, ?, ?, ?, ?)`);
+        const vodItem = db.prepare(`INSERT INTO playlist_items
+            (id, source_id, item_id, type, name, category_id, is_hidden, data) VALUES (?, ?, ?, ?, ?, ?, ?, '{}')`);
+        for (const type of ['movie', 'series']) {
+            vodCategory.run(`${sourceId}:${type}:browse-visible`, sourceId, 'browse-visible', type, 'Visible collection', 0);
+            vodCategory.run(`${sourceId}:${type}:browse-hidden`, sourceId, 'browse-hidden', type, 'Hidden collection', 1);
+            for (const [id, category, hidden] of [
+                ['browse-allowed', 'browse-visible', 0],
+                ['browse-hidden-item', 'browse-visible', 1],
+                ['browse-hidden-parent', 'browse-hidden', 0]
+            ]) {
+                vodItem.run(`${sourceId}:${type}:${id}`, sourceId, id, type, id, category, hidden);
+            }
+        }
     })();
     db.close();
+}
+
+async function checkVodBrowsing(baseUrl, cookie) {
+    const paths = [];
+    const client = vm.createContext({
+        window: {}, document: { createElement: () => ({}) },
+        localStorage: { getItem: () => null },
+        NodeCastUrl: { resolve: route => new URL(route, baseUrl) },
+        console: { log() {}, warn() {}, error() {} },
+        fetch(url, options) {
+            paths.push(`${url.pathname}${url.search}`);
+            // A regression only needs to record the bulk request, not transfer
+            // a large hidden list during the test.
+            assert.notEqual(url.pathname, '/api/channels/hidden');
+            return fetch(url, { ...options, headers: { ...options.headers, Cookie: cookie } });
+        }
+    });
+    const load = async file => vm.runInContext(await fs.readFile(path.join(projectRoot, 'public/js', file), 'utf8'), client);
+    await load('api.js');
+
+    for (const [controller, method, list, categoryRoute, contentRoute] of [
+        ['MoviesPage', 'loadMovies', 'movies', 'vod_categories', 'vod_streams'],
+        ['SeriesPage', 'loadSeries', 'seriesList', 'series_categories', 'series']
+    ]) {
+        await load(`pages/${controller}.js`);
+        const options = [];
+        const page = Object.assign(Object.create(client.window[controller].prototype), {
+            sources: [{ id: sourceId }], categoriesLoadId: 0, moviesLoadId: 0,
+            sourceSelect: { value: String(sourceId) }, categorySelect: { value: '', appendChild: option => options.push(option) },
+            container: { innerHTML: '' }, filterAndRender() {}
+        });
+        const first = paths.length;
+        await page.loadCategories();
+        await page[method]();
+        const prefix = `/api/proxy/xtream/${sourceId}`;
+        assert.deepEqual(paths.slice(first), [`${prefix}/${categoryRoute}`, `${prefix}/${contentRoute}`]);
+        assert.deepEqual(options.map(option => option.value), [`${sourceId}:browse-visible`]);
+        assert.deepEqual(Array.from(page[list], item => item.id), [`${sourceId}:browse-allowed`]);
+
+        // The browse route keeps filtering even for an explicitly requested hidden category.
+        const hidden = await fetch(`${baseUrl}${prefix}/${contentRoute}?category_id=browse-hidden`, { headers: { Cookie: cookie } });
+        assert.equal(hidden.status, 200);
+        assert.deepEqual(await hidden.json(), []);
+
+        // Content Management can still opt in to hidden records.
+        const all = await fetch(`${baseUrl}${prefix}/${contentRoute}?includeHidden=true`, { headers: { Cookie: cookie } });
+        assert.equal(all.status, 200);
+        assert.equal((await all.json()).length, 3);
+    }
+    console.log('Movies and Series rely on the server-filtered catalogue without fetching hidden items.');
 }
 
 async function applyVisibility(baseUrl, cookie, body) {
@@ -185,6 +262,7 @@ async function run() {
         assert.equal(setup.status, 201);
         const cookie = (setup.headers.get('set-cookie') || '').split(';', 1)[0];
         assert.ok(cookie);
+        await checkVodBrowsing(baseUrl, cookie);
 
         const hideResult = await applyVisibility(baseUrl, cookie, {
             sourceId,
