@@ -6,7 +6,7 @@ class HomePage {
     constructor(app) {
         this.app = app;
         this.container = null; // Will be set in renderLayout
-        this.isLoading = false;
+        this.loadingContainer = null;
         this.favoriteChannelsByKey = new Map();
     }
 
@@ -23,6 +23,7 @@ class HomePage {
         // Cleanup if needed
         if (this.container) {
             this.container.innerHTML = '';
+            this.container = null;
         }
     }
 
@@ -167,28 +168,18 @@ class HomePage {
 
 
     async loadDashboardData() {
-        if (this.isLoading) return;
-        this.isLoading = true;
-
-        try {
-            // 0. Load Favorite Channels (first section)
-            await this.renderFavoriteChannels();
-
-            // 1. Load Watch History
+        const container = this.container;
+        if (!container || this.loadingContainer === container) return;
+        this.loadingContainer = container;
+        const renderHistory = async () => {
             const history = await window.API.request('GET', '/history?limit=12');
-            if (history && Array.isArray(history)) {
-                this.renderHistory(history);
-            }
-
-            // 2. Load Recent Items
-            this.renderRecentMovies();
-            this.renderRecentSeries();
-
-        } catch (err) {
-            console.error('[Dashboard] Error loading data:', err);
-        } finally {
-            this.isLoading = false;
+            if (this.container === container && Array.isArray(history)) this.renderHistory(history);
+        };
+        const sections = [this.renderFavoriteChannels(), renderHistory(), this.renderRecentMovies(), this.renderRecentSeries()];
+        for (const result of await Promise.allSettled(sections)) {
+            if (result.status === 'rejected') console.error('[Dashboard] Error loading section:', result.reason);
         }
+        if (this.loadingContainer === container) this.loadingContainer = null;
     }
 
     async renderFavoriteChannels() {
@@ -199,6 +190,7 @@ class HomePage {
         try {
             // Fetch only the resolved channel records needed by this dashboard row.
             const channels = await window.API.favorites.getChannels();
+            if (!this.container?.contains(list)) return;
 
             if (!channels || channels.length === 0) {
                 list.innerHTML = '<div class="empty-state hint">Add channels to favorites from Live TV</div>';
@@ -229,7 +221,9 @@ class HomePage {
 
         } catch (err) {
             console.error('[Dashboard] Error loading favorite channels:', err);
-            list.innerHTML = '<div class="empty-state hint">Error loading favorites</div>';
+            if (this.container?.contains(list)) {
+                list.innerHTML = '<div class="empty-state hint">Error loading favorites</div>';
+            }
         }
     }
 
@@ -327,6 +321,7 @@ class HomePage {
 
         try {
             const movies = await window.API.request('GET', '/channels/recent?type=movie&limit=12');
+            if (!this.container?.contains(list)) return;
             if (!movies || movies.length === 0) {
                 list.innerHTML = '<div class="empty-state hint">No recently added movies found</div>';
                 return;
@@ -356,6 +351,7 @@ class HomePage {
 
         try {
             const series = await window.API.request('GET', '/channels/recent?type=series&limit=12');
+            if (!this.container?.contains(list)) return;
             if (!series || series.length === 0) {
                 list.innerHTML = '<div class="empty-state hint">No recently added series found</div>';
                 return;
