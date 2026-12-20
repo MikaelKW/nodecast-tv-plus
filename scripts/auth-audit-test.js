@@ -713,12 +713,16 @@ async function testServerFlow() {
             }
         }
 
-        // Retention settings are clamped.
-        const saved = await request(baseUrl, '/api/settings', {
+        // Reject unsupported retention changes without adjusting the policy.
+        const before = await request(baseUrl, '/api/settings', { jar: mfa });
+        const rejected = await request(baseUrl, '/api/settings', {
             method: 'PUT', jar: mfa, body: { authLogRetentionDays: 0, authLogMaxEntries: 5 }
         });
-        assert.equal(saved.payload.authLogRetentionDays, 1);
-        assert.equal(saved.payload.authLogMaxEntries, 1000);
+        assert.equal(rejected.response.status, 400);
+        assert.equal(rejected.payload.setting, 'authLogRetentionDays');
+        const after = await request(baseUrl, '/api/settings', { jar: mfa });
+        assert.equal(after.payload.authLogRetentionDays, before.payload.authLogRetentionDays);
+        assert.equal(after.payload.authLogMaxEntries, before.payload.authLogMaxEntries);
 
         // Only administrators can read the log.
         const created = await request(baseUrl, '/api/auth/users', {
