@@ -160,6 +160,8 @@ test('each player, source schedule and transcoding control sends only its own fi
         if (!controls.has(id)) {
             controls.set(id, {
                 value: '', checked: false, style: {}, events: new Map(),
+                options: ['0', '1', '2', '4', '12', '24'].map(value => ({ value })),
+                querySelector() { return null; },
                 addEventListener(event, handler) { this.events.set(event, handler); }
             });
         }
@@ -202,6 +204,29 @@ test('each player, source schedule and transcoding control sends only its own fi
         assert.deepEqual(JSON.parse(JSON.stringify(calls.saves.at(-1))), { [key]: expected }, id);
         assert.equal(player.settings[key], expected, id);
     }
+});
+
+test('the schedule control displays numeric Manual only and valid older custom schedules', () => {
+    const { context } = harness();
+    context.document.createElement = () => ({ dataset: {} });
+    const options = [{ value: '0' }, { value: '24' }];
+    const select = {
+        options,
+        add(option) {
+            option.remove = () => options.splice(options.indexOf(option), 1);
+            options.push(option);
+        },
+        querySelector() { return options.find(option => option.dataset); }
+    };
+    const page = vm.runInContext('Object.create(SettingsPage.prototype)', context);
+    page.showSavedRefreshInterval(select, 0);
+    assert.equal(select.value, '0');
+    page.showSavedRefreshInterval(select, '48');
+    assert.equal(select.value, '48');
+    assert.equal(options.at(-1).textContent, '48 hours (saved interval)');
+    page.showSavedRefreshInterval(select, '24');
+    assert.equal(select.value, '24');
+    assert.equal(options.length, 2);
 });
 
 test('App passes its authenticated role to both components and stops polling before sign-out', async () => {

@@ -2,7 +2,7 @@ const fs = require('fs/promises');
 const path = require('path');
 const { constants, existsSync, mkdirSync } = require('fs');
 const { normalizePreferences } = require('../public/js/components/SubtitlePreferences');
-const { normalizeRetentionSettings: normalizeAuthLogSettings } = require('./services/authAudit');
+const { NAVIGATION_PAGES, validateSettingsPatch } = require('./settingsSchema');
 
 // Ensure data directory exists (sync is fine for startup)
 const dataDir = process.env.NODECAST_DATA_DIR
@@ -108,8 +108,6 @@ function getDefaultSettings() {
     navigation: getDefaultNavigationSettings()
   };
 }
-
-const NAVIGATION_PAGES = Object.freeze(['home', 'live', 'guide', 'movies', 'series']);
 
 function getDefaultNavigationSettings() {
   return {
@@ -468,16 +466,9 @@ const settings = {
   },
 
   async update(newSettings) {
+    validateSettingsPatch(newSettings);
     return mutateDb(db => {
       const updates = { ...newSettings };
-      if (Object.prototype.hasOwnProperty.call(updates, 'automaticUpdateChecks')) {
-        updates.automaticUpdateChecks = updates.automaticUpdateChecks === true;
-      }
-      for (const key of ['authLogRetentionDays', 'authLogMaxEntries']) {
-        if (Object.prototype.hasOwnProperty.call(updates, key)) {
-          updates[key] = normalizeAuthLogSettings({ ...db.settings, ...updates })[key];
-        }
-      }
       if (Object.prototype.hasOwnProperty.call(updates, 'navigation')) {
         updates.navigation = normalizeNavigationSettings({
           ...normalizeNavigationSettings(db.settings?.navigation),
@@ -491,7 +482,7 @@ const settings = {
       db.settings = { ...db.settings, ...updates };
       const currentSettings = { ...getDefaultSettings(), ...db.settings };
       currentSettings.navigation = normalizeNavigationSettings(db.settings?.navigation);
-      return { result: currentSettings };
+      return { changed: Object.keys(updates).length > 0, result: currentSettings };
     });
   },
 
