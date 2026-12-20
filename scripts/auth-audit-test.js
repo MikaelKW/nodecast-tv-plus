@@ -863,8 +863,7 @@ async function testPlayerSaveKeepsRetention() {
 
         // Browser B still has 90 days cached and saves a player setting.
         assert.equal(playerB.settings.authLogRetentionDays, 90);
-        playerB.settings.lastVolume = 35;
-        await playerB.saveSettings();
+        await playerB.saveSettings({ lastVolume: 35 });
         // Give any pruning triggered by this save time to finish.
         await new Promise(resolve => setTimeout(resolve, 500));
 
