@@ -607,7 +607,7 @@ npm ci
 npm run dev
 ```
 
-For source installs, `npm ci` uses the project's install-script list on npm versions that support it. The list covers SQLite and the bundled FFmpeg and FFprobe fallbacks. On platforms supported by those bundled tools, `npm run test:source-install` verifies that both binaries run, SQLite can execute a query, and the application starts.
+For source installs, `npm ci` uses the project's install-script allowlist for the bundled FFmpeg and FFprobe fallbacks on npm versions that support it. SQLite ships its native binding for supported platforms without an install script. On platforms supported by the bundled tools, `npm run test:source-install` verifies that both binaries run, SQLite can execute a query, and the application starts.
 
 The repository's `docker-compose.yml` is intended for contributors who need to build an image from their current source checkout. This is what “local build” means; ordinary installations do not need `docker compose up -d --build`.
 
