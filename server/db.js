@@ -759,6 +759,9 @@ function insertUser(db, userData) {
     lastLiveChannel: normalizeLastLiveChannel(userData.lastLiveChannel),
     createdAt: new Date().toISOString()
   };
+  // Only accounts created with this marker are offered MFA onboarding.
+  // Accounts stored before the marker existed are treated as handled.
+  if (userData.mfaOnboardingPending === true) newUser.mfaOnboardingPending = true;
 
   db.users.push(newUser);
   return toPublicUser(newUser);

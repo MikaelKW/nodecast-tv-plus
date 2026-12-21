@@ -130,6 +130,12 @@ function totp(secret, timestamp = Date.now()) {
     }).generate({ timestamp });
 }
 
+// Signed sessions carry a session ID and the account's sign-out epoch;
+// tokens without them are rejected.
+function sessionClaims() {
+    return { sid: crypto.randomBytes(18).toString('base64url'), authEpoch: 0 };
+}
+
 async function signIn(baseUrl, username, password) {
     const login = await request(baseUrl, '/api/auth/login', {
         method: 'POST',
@@ -367,12 +373,12 @@ async function testExistingInstallation(secrets) {
                 `${phase}: existing administrators are not onboarded after an upgrade.`);
             assert.equal(await sessionPending(baseUrl, await signIn(baseUrl, 'LegacyViewer', passwords.LegacyViewer)), false,
                 `${phase}: existing viewers are not onboarded after an upgrade.`);
-            const ssoToken = jwt.sign({ id: 3, username: 'SsoViewer', role: 'viewer' }, secrets.jwt, { expiresIn: '1h' });
+            const ssoToken = jwt.sign({ id: 3, username: 'SsoViewer', role: 'viewer', ...sessionClaims() }, secrets.jwt, { expiresIn: '1h' });
             assert.equal(await sessionPending(baseUrl, new CookieJar(), { Authorization: `Bearer ${ssoToken}` }), false,
                 `${phase}: SSO accounts rely on their identity provider.`);
             assert.equal(await sessionPending(baseUrl, await signIn(baseUrl, 'MarkedViewer', passwords.MarkedViewer)), true,
                 `${phase}: a marked local account is still offered the prompt.`);
-            const passkeyToken = jwt.sign({ id: 5, username: 'PasskeyOnly', role: 'viewer' }, secrets.jwt, { expiresIn: '1h' });
+            const passkeyToken = jwt.sign({ id: 5, username: 'PasskeyOnly', role: 'viewer', ...sessionClaims() }, secrets.jwt, { expiresIn: '1h' });
             assert.equal(await sessionPending(baseUrl, new CookieJar(), { Authorization: `Bearer ${passkeyToken}` }), false,
                 `${phase}: an account with only a passkey already has MFA.`);
             await stopServer(server.child);
