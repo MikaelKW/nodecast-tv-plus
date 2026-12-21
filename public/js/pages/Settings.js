@@ -402,49 +402,58 @@ class SettingsPage {
 
         // Arrow keys toggle
         arrowKeysToggle.addEventListener('change', () => {
-            this.app.player.settings.arrowKeysChangeChannel = arrowKeysToggle.checked;
-            this.app.player.saveSettings();
+            this.app.player.saveSettings({ arrowKeysChangeChannel: arrowKeysToggle.checked });
         });
 
         // Overlay duration
         overlayDurationInput.addEventListener('change', () => {
-            this.app.player.settings.overlayDuration = parseInt(overlayDurationInput.value) || 5;
-            this.app.player.saveSettings();
+            this.app.player.saveSettings({ overlayDuration: parseInt(overlayDurationInput.value) || 5 });
         });
 
         // Default volume slider
         defaultVolumeSlider.addEventListener('input', () => {
             const value = defaultVolumeSlider.value;
             volumeValueDisplay.textContent = value + '%';
-            this.app.player.settings.defaultVolume = parseInt(value);
-            this.app.player.saveSettings();
+            this.app.player.saveSettings({ defaultVolume: parseInt(value) });
         });
 
         // Remember volume toggle
         rememberVolumeToggle.addEventListener('change', () => {
-            this.app.player.settings.rememberVolume = rememberVolumeToggle.checked;
-            this.app.player.saveSettings();
+            this.app.player.saveSettings({ rememberVolume: rememberVolumeToggle.checked });
         });
 
         // Auto-play next episode toggle
         autoPlayNextToggle.addEventListener('change', () => {
-            this.app.player.settings.autoPlayNextEpisode = autoPlayNextToggle.checked;
-            this.app.player.saveSettings();
+            this.app.player.saveSettings({ autoPlayNextEpisode: autoPlayNextToggle.checked });
         });
 
         // EPG refresh interval
         const epgRefreshSelect = document.getElementById('epg-refresh-interval');
         if (epgRefreshSelect && this.app.player?.settings) {
             // Load saved value from player settings
-            epgRefreshSelect.value = this.app.player.settings.epgRefreshInterval || '24';
+            this.showSavedRefreshInterval(epgRefreshSelect, this.app.player.settings.epgRefreshInterval);
 
             // Save on change - server will restart its sync timer via PUT /api/settings
             epgRefreshSelect.addEventListener('change', () => {
-                this.app.player.settings.epgRefreshInterval = epgRefreshSelect.value;
-                this.app.player.saveSettings();
+                this.app.player.saveSettings({ epgRefreshInterval: epgRefreshSelect.value });
             });
         }
 
+    }
+
+    showSavedRefreshInterval(select, value) {
+        if (!select) return;
+        const hours = Number(value ?? '24');
+        const saved = Number.isSafeInteger(hours) && hours >= 0 ? String(hours) : '24';
+        select.querySelector('[data-saved-refresh-interval]')?.remove();
+        if (![...select.options].some(option => option.value === saved)) {
+            const option = document.createElement('option');
+            option.dataset.savedRefreshInterval = '';
+            option.value = saved;
+            option.textContent = `${saved} hours (saved interval)`;
+            select.add(option);
+        }
+        select.value = saved;
     }
 
     async initTranscodingSettings() {
@@ -492,18 +501,15 @@ class SettingsPage {
 
         // Event listeners for encoder settings
         hwEncoderSelect?.addEventListener('change', () => {
-            this.app.player.settings.hwEncoder = hwEncoderSelect.value;
-            this.app.player.saveSettings();
+            this.app.player.saveSettings({ hwEncoder: hwEncoderSelect.value });
         });
 
         maxResolutionSelect?.addEventListener('change', () => {
-            this.app.player.settings.maxResolution = maxResolutionSelect.value;
-            this.app.player.saveSettings();
+            this.app.player.saveSettings({ maxResolution: maxResolutionSelect.value });
         });
 
         qualitySelect?.addEventListener('change', () => {
-            this.app.player.settings.quality = qualitySelect.value;
-            this.app.player.saveSettings();
+            this.app.player.saveSettings({ quality: qualitySelect.value });
         });
 
         // Audio Mix Preset
@@ -511,8 +517,7 @@ class SettingsPage {
         if (audioMixSelect) {
             audioMixSelect.value = s.audioMixPreset || 'auto';
             audioMixSelect.addEventListener('change', () => {
-                this.app.player.settings.audioMixPreset = audioMixSelect.value;
-                this.app.player.saveSettings();
+                this.app.player.saveSettings({ audioMixPreset: audioMixSelect.value });
             });
         }
 
@@ -539,50 +544,41 @@ class SettingsPage {
 
         // Upscaling event handlers
         upscaleEnabledToggle?.addEventListener('change', () => {
-            this.app.player.settings.upscaleEnabled = upscaleEnabledToggle.checked;
-            this.app.player.saveSettings();
+            this.app.player.saveSettings({ upscaleEnabled: upscaleEnabledToggle.checked });
             toggleUpscaleOptions(upscaleEnabledToggle.checked);
         });
 
         upscaleMethodSelect?.addEventListener('change', () => {
-            this.app.player.settings.upscaleMethod = upscaleMethodSelect.value;
-            this.app.player.saveSettings();
+            this.app.player.saveSettings({ upscaleMethod: upscaleMethodSelect.value });
         });
 
         upscaleTargetSelect?.addEventListener('change', () => {
-            this.app.player.settings.upscaleTarget = upscaleTargetSelect.value;
-            this.app.player.saveSettings();
+            this.app.player.saveSettings({ upscaleTarget: upscaleTargetSelect.value });
         });
 
         // Stream processing toggles
         forceProxyToggle?.addEventListener('change', () => {
-            this.app.player.settings.forceProxy = forceProxyToggle.checked;
-            this.app.player.saveSettings();
+            this.app.player.saveSettings({ forceProxy: forceProxyToggle.checked });
         });
 
         autoTranscodeToggle?.addEventListener('change', () => {
-            this.app.player.settings.autoTranscode = autoTranscodeToggle.checked;
-            this.app.player.saveSettings();
+            this.app.player.saveSettings({ autoTranscode: autoTranscodeToggle.checked });
         });
 
         forceTranscodeToggle?.addEventListener('change', () => {
-            this.app.player.settings.forceTranscode = forceTranscodeToggle.checked;
-            this.app.player.saveSettings();
+            this.app.player.saveSettings({ forceTranscode: forceTranscodeToggle.checked });
         });
 
         forceVideoTranscodeToggle?.addEventListener('change', () => {
-            this.app.player.settings.forceVideoTranscode = forceVideoTranscodeToggle.checked;
-            this.app.player.saveSettings();
+            this.app.player.saveSettings({ forceVideoTranscode: forceVideoTranscodeToggle.checked });
         });
 
         forceRemuxToggle?.addEventListener('change', () => {
-            this.app.player.settings.forceRemux = forceRemuxToggle.checked;
-            this.app.player.saveSettings();
+            this.app.player.saveSettings({ forceRemux: forceRemuxToggle.checked });
         });
 
         streamFormatSelect?.addEventListener('change', () => {
-            this.app.player.settings.streamFormat = streamFormatSelect.value;
-            this.app.player.saveSettings();
+            this.app.player.saveSettings({ streamFormat: streamFormatSelect.value });
         });
 
         // User-Agent handlers
@@ -593,14 +589,12 @@ class SettingsPage {
         };
 
         userAgentSelect?.addEventListener('change', () => {
-            this.app.player.settings.userAgentPreset = userAgentSelect.value;
-            this.app.player.saveSettings();
+            this.app.player.saveSettings({ userAgentPreset: userAgentSelect.value });
             toggleCustomInput();
         });
 
         userAgentCustomInput?.addEventListener('change', () => {
-            this.app.player.settings.userAgentCustom = userAgentCustomInput.value;
-            this.app.player.saveSettings();
+            this.app.player.saveSettings({ userAgentCustom: userAgentCustomInput.value });
         });
     }
 
@@ -1285,7 +1279,7 @@ class SettingsPage {
             if (forceTranscodeToggle) forceTranscodeToggle.checked = s.forceTranscode || false;
             if (forceRemuxToggle) forceRemuxToggle.checked = s.forceRemux || false;
             if (autoTranscodeToggle) autoTranscodeToggle.checked = s.autoTranscode || false;
-            if (epgRefreshSelect) epgRefreshSelect.value = s.epgRefreshInterval || '24';
+            this.showSavedRefreshInterval(epgRefreshSelect, s.epgRefreshInterval);
             if (streamFormatSelect) streamFormatSelect.value = s.streamFormat || 'm3u8';
 
             // User-Agent settings

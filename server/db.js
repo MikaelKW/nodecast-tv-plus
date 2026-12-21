@@ -1,8 +1,9 @@
 const fs = require('fs/promises');
 const path = require('path');
 const { constants, existsSync, mkdirSync } = require('fs');
+const { isDeepStrictEqual } = require('node:util');
 const { normalizePreferences } = require('../public/js/components/SubtitlePreferences');
-const { normalizeRetentionSettings: normalizeAuthLogSettings } = require('./services/authAudit');
+const { NAVIGATION_PAGES, validateSettingsPatch, repairStoredSettings } = require('./settingsSchema');
 
 // Ensure data directory exists (sync is fine for startup)
 const dataDir = process.env.NODECAST_DATA_DIR
@@ -39,7 +40,7 @@ async function readDbForMutation() {
       sources: data.sources || [],
       hiddenItems: data.hiddenItems || [],
       favorites: data.favorites || [],
-      settings: data.settings || getDefaultSettings(),
+      settings: data.settings === undefined ? getDefaultSettings() : data.settings,
       users: data.users || [],
       nextId: data.nextId || 1
     };
@@ -108,8 +109,6 @@ function getDefaultSettings() {
     navigation: getDefaultNavigationSettings()
   };
 }
-
-const NAVIGATION_PAGES = Object.freeze(['home', 'live', 'guide', 'movies', 'series']);
 
 function getDefaultNavigationSettings() {
   return {
@@ -450,6 +449,15 @@ const favorites = {
 
 // Settings operations
 const settings = {
+  async repairStored() {
+    return mutateDb(db => {
+      const repaired = repairStoredSettings(db.settings, getDefaultSettings());
+      if (isDeepStrictEqual(repaired, db.settings)) return { changed: false, result: false };
+      db.settings = repaired;
+      return { result: true };
+    });
+  },
+
   async get() {
     const db = await loadDb();
     const currentSettings = { ...getDefaultSettings(), ...db.settings };
@@ -468,16 +476,9 @@ const settings = {
   },
 
   async update(newSettings) {
+    validateSettingsPatch(newSettings);
     return mutateDb(db => {
       const updates = { ...newSettings };
-      if (Object.prototype.hasOwnProperty.call(updates, 'automaticUpdateChecks')) {
-        updates.automaticUpdateChecks = updates.automaticUpdateChecks === true;
-      }
-      for (const key of ['authLogRetentionDays', 'authLogMaxEntries']) {
-        if (Object.prototype.hasOwnProperty.call(updates, key)) {
-          updates[key] = normalizeAuthLogSettings({ ...db.settings, ...updates })[key];
-        }
-      }
       if (Object.prototype.hasOwnProperty.call(updates, 'navigation')) {
         updates.navigation = normalizeNavigationSettings({
           ...normalizeNavigationSettings(db.settings?.navigation),
@@ -491,7 +492,7 @@ const settings = {
       db.settings = { ...db.settings, ...updates };
       const currentSettings = { ...getDefaultSettings(), ...db.settings };
       currentSettings.navigation = normalizeNavigationSettings(db.settings?.navigation);
-      return { result: currentSettings };
+      return { changed: Object.keys(updates).length > 0, result: currentSettings };
     });
   },
 
@@ -730,6 +731,9 @@ function mutateUserSecurity(id, mutator) {
     const outcome = await mutator(user, db);
     if (outcome?.changed !== false) {
       user.updatedAt = new Date().toISOString();
+      // Adding any second factor completes MFA onboarding, so removing that
+      // factor later does not bring the prompt back.
+      if (hasSecondFactor(user)) delete user.mfaOnboardingPending;
     }
     return outcome;
   });
@@ -755,6 +759,9 @@ function insertUser(db, userData) {
     lastLiveChannel: normalizeLastLiveChannel(userData.lastLiveChannel),
     createdAt: new Date().toISOString()
   };
+  // Only accounts created with this marker are offered MFA onboarding.
+  // Accounts stored before the marker existed are treated as handled.
+  if (userData.mfaOnboardingPending === true) newUser.mfaOnboardingPending = true;
 
   db.users.push(newUser);
   return toPublicUser(newUser);
@@ -998,6 +1005,14 @@ const users = {
       // The previous codes are revoked, so steps that one of them authorized
       // must not complete.
       advanceAuthEpoch(user);
+      return { result: true };
+    });
+  },
+
+  async completeMfaOnboarding(id) {
+    return mutateUserSecurity(id, user => {
+      if (!user.mfaOnboardingPending) return { changed: false, result: false };
+      delete user.mfaOnboardingPending;
       return { result: true };
     });
   },
