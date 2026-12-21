@@ -53,8 +53,8 @@ class App {
                 navbarMenu.classList.toggle('active');
             });
 
-            // Close menu when a nav link is clicked
-            document.querySelectorAll('.nav-link').forEach(link => {
+            // Close menu when a nav link or the brand is clicked
+            document.querySelectorAll('.nav-link, .navbar-brand').forEach(link => {
                 link.addEventListener('click', () => {
                     mobileMenuToggle.classList.remove('active');
                     navbarMenu.classList.remove('active');
@@ -138,6 +138,20 @@ class App {
             });
         });
 
+        // The brand opens Home like the Home tab. Modified clicks keep the
+        // browser default so the link can still open in a new tab or window.
+        // During the first-run MFA prompt the brand is not a link (see
+        // MfaOnboardingPage) and must not leave the prompt.
+        document.getElementById('navbar-brand')?.addEventListener('click', (e) => {
+            if (!e.currentTarget.hasAttribute('href')) {
+                e.preventDefault();
+                return;
+            }
+            if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+            e.preventDefault();
+            this.navigateTo('home');
+        });
+
         // Now Playing indicator
         const nowPlayingBtn = document.getElementById('now-playing-indicator');
         if (nowPlayingBtn) {
@@ -190,7 +204,14 @@ class App {
         const hash = window.location.hash.slice(1); // Remove #
         const mfaOnboardingPending = NodeCastOnboarding.isMfaPending();
         const requestedPage = hash && this.pages[hash] ? hash : this.navigationSettings.landingPage;
-        const autoPlayOnStartup = !mfaOnboardingPending && this.liveTvSettings.autoPlayOnStartup;
+        // Startup playback runs when the app is opened or reloaded. A new
+        // document opened at another page, such as the brand's #home link in
+        // a new tab, keeps that page instead.
+        const navigationType = performance.getEntriesByType?.('navigation')[0]?.type;
+        const opensOtherPage = navigationType === 'navigate'
+            && hash && this.pages[hash] && !['live', 'mfa-onboarding'].includes(hash);
+        const autoPlayOnStartup = !mfaOnboardingPending && !opensOtherPage
+            && this.liveTvSettings.autoPlayOnStartup;
         const initialPage = mfaOnboardingPending
             ? 'mfa-onboarding'
             : (autoPlayOnStartup
