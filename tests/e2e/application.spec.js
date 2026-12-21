@@ -1344,6 +1344,15 @@ test('setup, source import, EPG, navigation, and playback work together', async 
     await expect.poll(() => page.evaluate(() => window.app.currentUser.lastLiveChannel))
         .toEqual(firstFlatChannel);
 
+    // A new document opened at another page, such as the brand's Home link
+    // in a new tab, keeps that page instead of starting playback.
+    await page.goto('about:blank');
+    await page.goto('/#home');
+    await expect(page.locator('#page-home')).toHaveClass(/active/);
+    await expect(page).toHaveURL(/#home$/);
+    await expect(page.locator('#page-live')).not.toHaveClass(/active/);
+    expect(await page.evaluate(() => window.app?.player?.currentChannel || null)).toBeNull();
+
     await page.locator('.nav-link[data-page="settings"]').click();
     await page.locator('.tab[data-tab="preferences"]').click();
     await page.locator('#setting-live-tv-startup-mode').selectOption('last-active');
