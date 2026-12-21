@@ -1247,7 +1247,10 @@ class VideoPlayer {
                             videoCodec: info.video,
                             audioCodec: info.audio,
                             audioChannels: info.audioChannels,
-                            videoHeight: info.height
+                            videoHeight: info.height,
+                            // Sending the probed audio codec enables the server's
+                            // smart copy, so keep Force Audio Transcode explicit.
+                            ...(this.settings.forceTranscode ? { forceAudioTranscode: true } : {})
                         }, playAbortController.signal);
                         if (this._playId !== playId) return;
                         this.currentUrl = playlistUrl; // Update currentUrl for HLS reload

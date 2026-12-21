@@ -338,12 +338,12 @@ const remuxableProbe = Object.freeze({
     needsTranscode: false
 });
 
-async function playLiveWithAutoTranscode(forceVideoTranscode) {
+async function playLiveWithAutoTranscode(forceVideoTranscode, forceTranscode = false) {
     const video = createVideoStub('');
     const player = createLivePlayer(createHlsStub(true), video);
     const sessions = [];
     Object.assign(player, {
-        settings: { autoTranscode: true, forceVideoTranscode, maxResolution: '4k' },
+        settings: { autoTranscode: true, forceVideoTranscode, forceTranscode, maxResolution: '4k' },
         overlay: { classList: { add() {} } },
         updateQualityMenu() {},
         updateQualityBadge() {},
@@ -368,10 +368,10 @@ async function playLiveWithAutoTranscode(forceVideoTranscode) {
     return { sessions, video };
 }
 
-async function playWatchWithAutoTranscode(forceVideoTranscode) {
+async function playWatchWithAutoTranscode(forceVideoTranscode, forceTranscode = false) {
     const video = createVideoStub('');
     const watch = createWatchPage(createHlsStub(true), video, {
-        API: { settings: { get: async () => ({ autoTranscode: true, forceVideoTranscode, maxResolution: '4k' }) } },
+        API: { settings: { get: async () => ({ autoTranscode: true, forceVideoTranscode, forceTranscode, maxResolution: '4k' }) } },
         VodDuration: { firstValid: () => null, fromContent: () => null },
         NodeCastUrl: {
             resolve: value => value,
@@ -411,6 +411,17 @@ async function testForcedVideoTranscodePriority() {
         assert.equal(forced.sessions[0].videoMode, 'encode', `${play.name} must encode the video.`);
         assert.equal(forced.sessions[0].videoHeight, 1080, `${play.name} must pass the probed source height.`);
         assert.equal(forced.video.src, '', `${play.name} must not start the direct remux.`);
+
+        assert.equal(forced.sessions[0].forceAudioTranscode, undefined,
+            `${play.name} must keep the smart audio copy when Force Audio Transcode is off.`);
+
+        // The probed stereo AAC metadata would otherwise let the server copy
+        // the audio, so Force Audio Transcode has to be sent explicitly.
+        const bothForced = await play(true, true);
+        assert.equal(bothForced.sessions.length, 1, `${play.name} must start one transcode session.`);
+        assert.equal(bothForced.sessions[0].videoMode, 'encode', `${play.name} must encode the video.`);
+        assert.equal(bothForced.sessions[0].forceAudioTranscode, true,
+            `${play.name} must keep Force Audio Transcode with Force Video Transcode.`);
 
         const automatic = await play(false);
         assert.equal(automatic.sessions.length, 0, `${play.name} must keep the automatic remux path.`);
