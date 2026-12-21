@@ -666,7 +666,7 @@ class EpgGuide {
             <button class="favorite-btn ${isFavorite ? 'active' : ''}" title="${isFavorite ? 'Remove from Favorites' : 'Add to Favorites'}">
               ${isFavorite ? Icons.favorite : Icons.favoriteOutline}
             </button>
-            <img class="epg-channel-logo" src="${escapeHtml(logo)}" 
+            <img class="epg-channel-logo" src="${escapeHtml(logo)}" referrerpolicy="no-referrer" 
                  alt="" onerror="this.onerror=null;this.src='img/placeholder.png'">
             <span class="epg-channel-name">${escapeHtml(name)}</span>
             <div class="resize-handle"></div>
