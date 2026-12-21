@@ -12,7 +12,7 @@
   <meta name="description" content="Stream live TV, movies, and series with EPG support">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <script src="js/theme.js?v=1"></script>
-  <link rel="stylesheet" href="css/main.css?v=35">
+  <link rel="stylesheet" href="css/main.css?v=37">
   <link rel="stylesheet" href="css/startup.css?v=1">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -26,7 +26,7 @@
   <div id="app">
     <!-- Navigation -->
     <nav class="navbar">
-      <div class="navbar-brand">
+      <a href="#home" class="navbar-brand" id="navbar-brand" aria-label="NodeCast TV Plus – Home">
         <span class="logo"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 187.63 210.6" fill="#6366f1"
             class="icon">
             <path
@@ -34,7 +34,7 @@
           </svg></span>
         <span class="brand-text">NodeCast TV Plus</span>
         <span id="version-badge" class="version-badge"></span>
-      </div>
+      </a>
       <button class="mobile-menu-toggle" id="mobile-menu-toggle" aria-label="Toggle menu">
         <span></span>
         <span></span>
@@ -1407,11 +1407,11 @@
           <p class="mfa-onboarding-eyebrow">One more security step</p>
           <h2 id="mfa-onboarding-heading" tabindex="-1">Protect your account with MFA</h2>
           <p class="mfa-onboarding-intro">
-            Multi-factor authentication adds an authenticator-app code after your password. It helps protect the
-            administrator account if the password is ever exposed.
+            Multi-factor authentication adds a second sign-in step, such as a passkey or an authenticator-app code.
+            It helps protect your account if the password is ever exposed.
           </p>
           <ul class="mfa-onboarding-benefits">
-            <li>Uses a standard authenticator app.</li>
+            <li>Choose the method that suits you on the Account page.</li>
             <li>Provides one-time recovery codes for safe backup access.</li>
             <li>Can be disabled later from Account.</li>
           </ul>
@@ -1763,11 +1763,11 @@
   <script src="js/components/PlaybackQuality.js?v=1"></script>
   <script src="js/components/CaptionTracks.js?v=1"></script>
   <script src="js/components/HlsAudioRecovery.js?v=1"></script>
-  <script src="js/components/VideoPlayer.js?v=21"></script>
-  <script src="js/components/ChannelList.js?v=10"></script>
+  <script src="js/components/VideoPlayer.js?v=22"></script>
+  <script src="js/components/ChannelList.js?v=11"></script>
   <script src="js/components/ChannelSidebarResizer.js?v=1"></script>
   <script src="js/components/SourceManager.js?v=11"></script>
-  <script src="js/components/EpgGuide.js?v=3"></script>
+  <script src="js/components/EpgGuide.js?v=4"></script>
   <script src="js/pages/HomePage.js?v=5"></script>
   <script src="js/pages/LivePage.js?v=3"></script>
   <script src="js/pages/Guide.js?v=2"></script>
@@ -1775,13 +1775,13 @@
   <script src="js/pages/SeriesPage.js?v=5"></script>
   <script src="js/components/DiagnosticsPanel.js?v=4"></script>
   <script src="js/components/AuthLogPanel.js?v=6"></script>
-  <script src="js/pages/Settings.js?v=17"></script>
+  <script src="js/pages/Settings.js?v=19"></script>
   <script src="js/passkeys.js?v=2"></script>
   <script src="js/verificationFields.js?v=2"></script>
-  <script src="js/pages/Account.js?v=7"></script>
-  <script src="js/pages/MfaOnboarding.js?v=1"></script>
+  <script src="js/pages/Account.js?v=8"></script>
+  <script src="js/pages/MfaOnboarding.js?v=3"></script>
   <script src="js/pages/WatchPage.js?v=18"></script>
-  <script src="js/app.js?v=15"></script>
+  <script src="js/app.js?v=19"></script>
 </body>
 
 </html>
