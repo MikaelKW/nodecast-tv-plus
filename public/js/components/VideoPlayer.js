@@ -191,21 +191,11 @@ class VideoPlayer {
     }
 
     /**
-     * The settings the player writes back. The player saves its whole cached
-     * settings object, so settings that are managed elsewhere are left out:
-     * a stale cached copy (from another tab or browser) would otherwise
-     * overwrite a newer saved value.
+     * Apply a local edit and save only the fields that changed.
      */
-    settingsForSave() {
-        const payload = { ...this.settings };
-        for (const key of VideoPlayer.SETTINGS_SAVED_ELSEWHERE) delete payload[key];
-        return payload;
-    }
-
-    /**
-     * Save settings to server API
-     */
-    async saveSettings() {
+    async saveSettings(changes) {
+        if (!changes || Object.keys(changes).length === 0) return;
+        Object.assign(this.settings, changes);
         if (this.app?.currentUser?.role !== 'admin') {
             const key = this.viewerVolumeStorageKey();
             if (key && this.settings.rememberVolume) {
@@ -221,13 +211,15 @@ class VideoPlayer {
             return;
         }
         try {
-            await API.settings.update(this.settingsForSave());
+            await API.settings.update(changes);
             console.log('[Player] Settings saved to server');
         } catch (err) {
             console.error('[Player] Error saving settings to server:', err);
-            // Also save to localStorage as backup
+            // Keep the existing offline snapshot for loading without the server.
+            // The sign-in log settings aren't part of the player backup.
             try {
-                localStorage.setItem('nodecast_tv_player_settings', JSON.stringify(this.settingsForSave()));
+                const { authLogRetentionDays, authLogMaxEntries, ...backup } = this.settings;
+                localStorage.setItem('nodecast_tv_player_settings', JSON.stringify(backup));
             } catch (localErr) {
                 console.error('[Player] Error saving to localStorage:', localErr);
             }
@@ -727,8 +719,7 @@ class VideoPlayer {
         // Save volume changes
         this.video.addEventListener('volumechange', () => {
             if (this.settings.rememberVolume) {
-                this.settings.lastVolume = Math.round(this.video.volume * 100);
-                this.saveSettings();
+                this.saveSettings({ lastVolume: Math.round(this.video.volume * 100) });
             }
         });
 
@@ -2197,9 +2188,6 @@ class VideoPlayer {
     }
 
 }
-
-// Saved by the sign-in log panel (Settings > Logs), never by the player.
-VideoPlayer.SETTINGS_SAVED_ELSEWHERE = Object.freeze(['authLogRetentionDays', 'authLogMaxEntries']);
 
 // Export
 window.VideoPlayer = VideoPlayer;

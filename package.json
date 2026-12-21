@@ -43,15 +43,18 @@
         "test:db-concurrency": "node scripts/db-concurrency-test.js",
         "test:diagnostics": "node scripts/diagnostic-events-test.js && node scripts/watch-probe-test.js",
         "test:health": "node scripts/health-check-test.js",
+        "test:source-install": "node scripts/source-install-check.js && npm run test:health",
         "test:proxy": "node scripts/proxy-stream-test.js",
         "test:m3u-media-access": "node scripts/m3u-media-access-test.js",
         "test:viewer-client": "node scripts/viewer-client-test.js",
+        "test:settings": "node --test scripts/settings-validation-test.js",
         "test:media-tool-network": "node scripts/media-tool-network-test.js",
         "test:remux": "node scripts/remux-test.js",
         "test:hls-audio-recovery": "node scripts/hls-audio-recovery-test.js",
         "test:xtream-fallback": "node scripts/xtream-format-fallback-test.js",
         "test:player-session": "node scripts/player-session-handoff-test.js",
         "test:totp": "node scripts/totp-auth-test.js",
+        "test:mfa-onboarding": "node scripts/mfa-onboarding-test.js",
         "test:upstream-two-factor": "node scripts/upstream-two-factor-test.js",
         "test:passkeys": "node scripts/passkey-auth-test.js",
         "test:security-state": "node scripts/security-state-race-test.js",
@@ -65,23 +68,23 @@
         "test:content-visibility": "node scripts/content-visibility-test.js",
         "test:ffmpeg-binary": "node scripts/ffmpeg-binary-test.js",
         "test:content-group-state": "node scripts/content-group-state-test.js",
-        "test:epg-atomic": "node scripts/epg-atomic-refresh-test.js",
+        "test:epg-atomic": "node scripts/epg-atomic-refresh-test.js && node --test scripts/sync-timer-test.js",
         "test:xmltv": "node scripts/xmltv-timestamp-test.js",
         "test:security": "node scripts/security-test.js",
         "test:resource-controls": "node scripts/resource-controls-test.js",
         "test:updates": "node scripts/release-update-test.js",
         "test:smoke": "node scripts/smoke-test.js",
-        "test": "npm run check && npm run release:check && npm run test:configuration && npm run test:security && npm run test:resource-controls && npm run test:updates && npm run test:auth && npm run test:viewer-client && npm run test:users && npm run test:db-concurrency && npm run test:diagnostics && npm run test:health && npm run test:proxy && npm run test:m3u-media-access && npm run test:ffmpeg-binary && npm run test:media-tool-network && npm run test:remux && npm run test:hls-audio-recovery && npm run test:xtream-fallback && npm run test:player-session && npm run test:xtream-api && npm run test:xtream-account && npm run test:catchup && npm run test:totp && npm run test:upstream-two-factor && npm run test:passkeys && npm run test:security-state && npm run test:auth-audit && npm run test:session-isolation && npm run test:session-invalidation && npm run test:performance && npm run test:favorite-channels && npm run test:watch-history && npm run test:content-visibility && npm run test:content-group-state && npm run test:epg-atomic && npm run test:xmltv && npm run test:hardware && npm run test:oidc && npm run test:oidc-callback && npm run test:oidc-accounts && npm run test:xtream && npm run test:variants && npm run test:catalogue-resilience && npm run test:catalogue-search && npm run test:transcode && npm run test:subtitle && npm run test:vod-duration && npm run test:channel-sidebar && npm run test:smoke"
+        "test": "npm run check && npm run release:check && npm run test:configuration && npm run test:security && npm run test:resource-controls && npm run test:updates && npm run test:auth && npm run test:viewer-client && npm run test:users && npm run test:db-concurrency && npm run test:settings && npm run test:diagnostics && npm run test:health && npm run test:proxy && npm run test:m3u-media-access && npm run test:ffmpeg-binary && npm run test:media-tool-network && npm run test:remux && npm run test:hls-audio-recovery && npm run test:xtream-fallback && npm run test:player-session && npm run test:xtream-api && npm run test:xtream-account && npm run test:catchup && npm run test:totp && npm run test:upstream-two-factor && npm run test:mfa-onboarding && npm run test:passkeys && npm run test:security-state && npm run test:auth-audit && npm run test:session-isolation && npm run test:session-invalidation && npm run test:performance && npm run test:favorite-channels && npm run test:watch-history && npm run test:content-visibility && npm run test:content-group-state && npm run test:epg-atomic && npm run test:xmltv && npm run test:hardware && npm run test:oidc && npm run test:oidc-callback && npm run test:oidc-accounts && npm run test:xtream && npm run test:variants && npm run test:catalogue-resilience && npm run test:catalogue-search && npm run test:transcode && npm run test:subtitle && npm run test:vod-duration && npm run test:channel-sidebar && npm run test:smoke"
     },
     "dependencies": {
         "@ffprobe-installer/ffprobe": "^2.1.2",
-        "@simplewebauthn/server": "^14.0.3",
+        "@simplewebauthn/server": "^14.2.1",
         "bcryptjs": "^3.0.3",
-        "better-sqlite3": "^12.5.0",
+        "better-sqlite3": "^13.2.0",
         "compression": "^1.8.2",
         "dotenv": "^18.0.10",
         "express": "^4.22.2",
-        "express-rate-limit": "^8.7.5",
+        "express-rate-limit": "^8.7.6",
         "express-session": "^1.19.0",
         "jsonwebtoken": "^9.0.3",
         "otpauth": "^9.6.0",
@@ -96,13 +99,22 @@
     "optionalDependencies": {
         "ffmpeg-static": "^5.3.0"
     },
+    "allowScripts": {
+        "@ffprobe-installer/darwin-arm64": true,
+        "@ffprobe-installer/darwin-x64": true,
+        "@ffprobe-installer/linux-arm": true,
+        "@ffprobe-installer/linux-arm64": true,
+        "@ffprobe-installer/linux-ia32": true,
+        "@ffprobe-installer/linux-x64": true,
+        "ffmpeg-static": true
+    },
     "overrides": {
         "qs": "6.16.1"
     },
     "engines": {
-        "node": ">=20.0.0"
+        "node": ">=22.0.0"
     },
     "devDependencies": {
-        "@playwright/test": "^1.65.1"
+        "@playwright/test": "^1.66.1"
     }
 }

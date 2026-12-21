@@ -6,16 +6,28 @@ class AccountPage {
         this.status = null;
         this.passkeys = null;
         this.recoveryCodes = [];
-        this.enrollOnNextShow = false;
+        this.methodChoiceOnNextShow = false;
     }
 
     async show() {
         this.bindSessionActions();
         await this.loadStatus();
-        if (this.enrollOnNextShow) {
-            this.enrollOnNextShow = false;
-            if (!this.status?.enabled && this.status?.canEnroll) this.openEnrollment();
+        if (this.methodChoiceOnNextShow) {
+            this.methodChoiceOnNextShow = false;
+            this.focusMethodChoice();
         }
+    }
+
+    // MFA onboarding lands here so the account can choose between the
+    // available methods instead of being sent into one of them.
+    requestMethodChoiceOnNextShow() {
+        this.methodChoiceOnNextShow = true;
+    }
+
+    focusMethodChoice() {
+        const firstMethod = document.querySelector('#passkeys-actions .btn-primary, #two-factor-actions .btn-primary');
+        firstMethod?.focus({ preventScroll: true });
+        document.querySelector('#page-account .account-container')?.scrollIntoView({ block: 'start' });
     }
 
     bindSessionActions() {
@@ -42,10 +54,6 @@ class AccountPage {
         } finally {
             this.setBusy(button, false);
         }
-    }
-
-    requestEnrollmentOnNextShow() {
-        this.enrollOnNextShow = true;
     }
 
     hide() {
