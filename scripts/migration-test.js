@@ -53,6 +53,21 @@ const baselines = [
         image: 'ghcr.io/mikaelkw/nodecast-tv-plus@sha256:ed38397164f37e9f27a6bda12d46fc4672d765bb98ee98ff4114363581e70419',
         kind: 'plus',
         waitForStartup: true
+    },
+    {
+        version: '2.8.1',
+        // Pin the published multi-platform image index, not a mutable tag.
+        image: 'ghcr.io/mikaelkw/nodecast-tv-plus@sha256:1eef6ffcb387e2c9cd3b4cd778b75f3d24e911edeca7637c33e61168247e4ca9',
+        kind: 'plus',
+        waitForStartup: true,
+        hasManagedSessions: true,
+        additionalSettings: {
+            overlayDuration: 12,
+            epgRefreshInterval: '48',
+            automaticUpdateChecks: false,
+            authLogRetentionDays: 365,
+            navigation: { landingPage: 'live', visibleTabs: { movies: false } }
+        }
     }
 ];
 
@@ -461,7 +476,7 @@ async function runBaseline(baseline) {
         await request(baselineUrl, '/api/settings', {
             ...baselineAuth,
             method: 'PUT',
-            body: { maxResolution: '720p', forceProxy: true, epgDays: 5 }
+            body: { maxResolution: '720p', forceProxy: true, epgDays: 5, ...baseline.additionalSettings }
         });
         const source = await seedBaselineData(baselineContainer, {
             sourceName: `Migration fixture ${baseline.version}`,
@@ -528,11 +543,13 @@ async function runBaseline(baseline) {
         await waitForApplicationReady(plusUrl, 45000);
         console.log(`Plus ${expectedCandidateVersion} is ready; verifying migrated records...`);
 
-        // Sessions from earlier releases cannot be ended on the server, so the
-        // update ends them and every account signs in once.
-        await assert.rejects(request(plusUrl, '/api/auth/me', baselineAuth),
-            /GET \/api\/auth\/me failed: (HTTP 401|Unauthorized)/,
-            'A session from an earlier release must sign in again after the update.');
+        // The one-time reset introduced in Plus 2.8.1 applies to old sessions
+        // only. Every baseline still verifies a fresh sign-in below.
+        if (!baseline.hasManagedSessions) {
+            await assert.rejects(request(plusUrl, '/api/auth/me', baselineAuth),
+                /GET \/api\/auth\/me failed: (HTTP 401|Unauthorized)/,
+                'A session from before managed sessions must sign in again after the update.');
+        }
 
         const login = await request(plusUrl, '/api/auth/login', {
             method: 'POST',
@@ -559,6 +576,9 @@ async function runBaseline(baseline) {
         assert.equal(plusState.settings.maxResolution, baselineState.settings.maxResolution);
         assert.equal(plusState.settings.forceProxy, baselineState.settings.forceProxy);
         assert.equal(plusState.settings.epgDays, baselineState.settings.epgDays);
+        for (const key of Object.keys(baseline.additionalSettings || {})) {
+            assert.deepEqual(plusState.settings[key], baselineState.settings[key], `Upgrading must preserve ${key}`);
+        }
         assert.equal(plusState.sources.length, baselineState.sources.length);
         assert.equal(plusState.sources[0].name, baselineState.sources[0].name);
         assert.equal(plusState.sources[0].type, baselineState.sources[0].type);

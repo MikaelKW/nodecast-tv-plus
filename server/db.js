@@ -1,8 +1,9 @@
 const fs = require('fs/promises');
 const path = require('path');
 const { constants, existsSync, mkdirSync } = require('fs');
+const { isDeepStrictEqual } = require('node:util');
 const { normalizePreferences } = require('../public/js/components/SubtitlePreferences');
-const { normalizeRetentionSettings: normalizeAuthLogSettings } = require('./services/authAudit');
+const { NAVIGATION_PAGES, validateSettingsPatch, repairStoredSettings } = require('./settingsSchema');
 
 // Ensure data directory exists (sync is fine for startup)
 const dataDir = process.env.NODECAST_DATA_DIR
@@ -39,7 +40,7 @@ async function readDbForMutation() {
       sources: data.sources || [],
       hiddenItems: data.hiddenItems || [],
       favorites: data.favorites || [],
-      settings: data.settings || getDefaultSettings(),
+      settings: data.settings === undefined ? getDefaultSettings() : data.settings,
       users: data.users || [],
       nextId: data.nextId || 1
     };
@@ -108,8 +109,6 @@ function getDefaultSettings() {
     navigation: getDefaultNavigationSettings()
   };
 }
-
-const NAVIGATION_PAGES = Object.freeze(['home', 'live', 'guide', 'movies', 'series']);
 
 function getDefaultNavigationSettings() {
   return {
@@ -450,6 +449,15 @@ const favorites = {
 
 // Settings operations
 const settings = {
+  async repairStored() {
+    return mutateDb(db => {
+      const repaired = repairStoredSettings(db.settings, getDefaultSettings());
+      if (isDeepStrictEqual(repaired, db.settings)) return { changed: false, result: false };
+      db.settings = repaired;
+      return { result: true };
+    });
+  },
+
   async get() {
     const db = await loadDb();
     const currentSettings = { ...getDefaultSettings(), ...db.settings };
@@ -468,16 +476,9 @@ const settings = {
   },
 
   async update(newSettings) {
+    validateSettingsPatch(newSettings);
     return mutateDb(db => {
       const updates = { ...newSettings };
-      if (Object.prototype.hasOwnProperty.call(updates, 'automaticUpdateChecks')) {
-        updates.automaticUpdateChecks = updates.automaticUpdateChecks === true;
-      }
-      for (const key of ['authLogRetentionDays', 'authLogMaxEntries']) {
-        if (Object.prototype.hasOwnProperty.call(updates, key)) {
-          updates[key] = normalizeAuthLogSettings({ ...db.settings, ...updates })[key];
-        }
-      }
       if (Object.prototype.hasOwnProperty.call(updates, 'navigation')) {
         updates.navigation = normalizeNavigationSettings({
           ...normalizeNavigationSettings(db.settings?.navigation),
@@ -491,7 +492,7 @@ const settings = {
       db.settings = { ...db.settings, ...updates };
       const currentSettings = { ...getDefaultSettings(), ...db.settings };
       currentSettings.navigation = normalizeNavigationSettings(db.settings?.navigation);
-      return { result: currentSettings };
+      return { changed: Object.keys(updates).length > 0, result: currentSettings };
     });
   },
 

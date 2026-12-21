@@ -42,6 +42,16 @@ test('the application remains inside its configured reverse-proxy path', async (
         user: window.app?.currentUser?.username
     }))).toEqual({ basePath: '/nodecast', user: 'subpath-admin' });
 
+    // The navbar brand returns to Home without leaving the configured path.
+    const brand = page.getByRole('link', { name: 'NodeCast TV Plus – Home' });
+    expect(await brand.evaluate(element => element.href)).toBe('http://127.0.0.1:3212/nodecast/#home');
+    await page.locator('.nav-link[data-page="movies"]').click();
+    await expect(page).toHaveURL(/\/nodecast\/#movies$/);
+    await brand.click();
+    await expect(page).toHaveURL(/\/nodecast\/#home$/);
+    await expect(page.locator('#page-home')).toHaveClass(/active/);
+    await expect(page.locator('.nav-link.active')).toHaveAttribute('data-page', 'home');
+
     const version = await page.evaluate(async () => {
         const response = await fetch(NodeCastUrl.resolve('/api/version'));
         return response.json();
