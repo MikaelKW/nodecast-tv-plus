@@ -115,6 +115,7 @@ class LivePage {
 
     hide() {
         document.removeEventListener('keydown', this.handleKeydown);
+        this.app.channelList.cancelPendingPlaybackSelection?.();
     }
 }
 

@@ -117,8 +117,12 @@ async function testLeaseCleanup() {
 function testPageHide() {
     const sent = [];
     let pagehide;
+    let keydown;
     const context = load('components/VideoPlayer.js', {
-        window: { addEventListener: (event, handler) => { if (event === 'pagehide') pagehide = handler; } },
+        window: { addEventListener: (event, handler) => {
+            if (event === 'pagehide') pagehide = handler;
+            if (event === 'keydown') keydown = handler;
+        } },
         document: { getElementById: () => ({ setAttribute() {} }), querySelector: () => ({}) },
         navigator: { sendBeacon: (...args) => { sent.push(args); return true; } },
         NodeCastUrl: { resolve: value => value }, Blob
@@ -127,7 +131,7 @@ function testPageHide() {
         VideoPlayer.prototype.getPlaybackLeaseId = () => 'synthetic-pagehide-lease';
         VideoPlayer.prototype.loadSettingsFromServer = async () => {};
         VideoPlayer.prototype.init = () => {};
-        globalThis.player = new VideoPlayer();
+        globalThis.player = new VideoPlayer({ currentPage: 'live' });
     `, context);
     const player = context.player;
     let finished = 0;
@@ -141,6 +145,17 @@ function testPageHide() {
     pagehide();
     assert.equal(sent.length, 2, 'The actual pagehide listener releases pending sessions');
     assert.equal(finished, 3);
+
+    let stops = 0;
+    let prevented = 0;
+    player.stop = () => stops++;
+    const stopKey = { key: 'MediaStop', preventDefault: () => prevented++ };
+    keydown(stopKey);
+    assert.equal(stops, 1, 'The media key is bound even before settings finish loading');
+    assert.equal(prevented, 1);
+    player.app.currentPage = 'home';
+    keydown(stopKey);
+    assert.equal(stops, 1, 'The Live TV handler does not intercept Stop on other pages');
 }
 
 (async () => {

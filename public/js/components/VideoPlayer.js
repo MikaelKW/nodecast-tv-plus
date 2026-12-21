@@ -53,6 +53,12 @@ class VideoPlayer {
             this.finishBrowserPlayback('page_closed');
             this.releasePlaybackLease();
         });
+        // A media Stop key can arrive before the async settings load finishes.
+        window.addEventListener('keydown', event => {
+            if (event.key !== 'MediaStop' || this.app?.currentPage !== 'live') return;
+            event.preventDefault();
+            this.stop();
+        });
 
         // Settings - start with defaults, load from server async
         this.settings = this.getDefaultSettings();
@@ -1075,6 +1081,12 @@ class VideoPlayer {
         this.reportBrowserPlaybackEvent('browser_playback_stopped', reason, attempt.playId);
         attempt.closed = true;
         this.browserPlaybackAttempt = null;
+    }
+
+    // Invalidate pre-player work when a different stream starts or Stop is used.
+    capturePlaybackGeneration() {
+        const generation = this._playId;
+        return () => this._playId === generation;
     }
 
     /**

@@ -50,7 +50,7 @@
         "test:remux": "node scripts/remux-test.js",
         "test:hls-audio-recovery": "node scripts/hls-audio-recovery-test.js",
         "test:xtream-fallback": "node scripts/xtream-format-fallback-test.js",
-        "test:player-session": "node scripts/player-session-handoff-test.js",
+        "test:player-session": "node scripts/player-session-handoff-test.js && node --test scripts/live-selection-cancel-test.js",
         "test:totp": "node scripts/totp-auth-test.js",
         "test:upstream-two-factor": "node scripts/upstream-two-factor-test.js",
         "test:passkeys": "node scripts/passkey-auth-test.js",
