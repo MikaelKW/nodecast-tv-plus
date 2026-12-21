@@ -21,6 +21,15 @@ const FULL_GUIDE_SQL = `
       AND end_time > ?
 `;
 
+const UPCOMING_SQL = `
+    SELECT start_time AS start, end_time AS stop, title
+    FROM epg_programs INDEXED BY idx_epg_channel_time
+    WHERE source_id = ? AND channel_id = ?
+      AND start_time > ? AND start_time <= ?
+    ORDER BY start_time, end_time, id
+    LIMIT 5
+`;
+
 function normalizeSourceId(value) {
     const sourceId = Number(value);
     if (!Number.isSafeInteger(sourceId) || sourceId < 1) {
@@ -110,6 +119,14 @@ function getFullGuide(sourceIdValue, now = Date.now()) {
     };
 }
 
+function getUpcoming(sourceIdValue, channelId, now = Date.now()) {
+    const sourceId = normalizeSourceId(sourceIdValue);
+    if (typeof channelId !== 'string' || !channelId.trim() || channelId.length > 512) {
+        throw new TypeError('Invalid guide channel id');
+    }
+    return getDb().prepare(UPCOMING_SQL).all(sourceId, channelId, now, now + GUIDE_WINDOW_MS);
+}
+
 module.exports = {
     FULL_GUIDE_SQL,
     GUIDE_WINDOW_MS,
@@ -117,5 +134,6 @@ module.exports = {
     NOW_PLAYING_SQL,
     getFullGuide,
     getNowPlaying,
+    getUpcoming,
     normalizeSourceId
 };

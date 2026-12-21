@@ -1841,6 +1841,7 @@ class VideoPlayer {
      * Fetch EPG data for current channel
      */
     async fetchEpgData(channel) {
+        const playId = this._playId;
         if (!channel || (!channel.tvgId && !channel.epg_id)) {
             this.updateNowPlaying(channel, null);
             return;
@@ -1879,9 +1880,19 @@ class VideoPlayer {
                 return;
             }
 
+            if (currentProgram && epgGuide.getStoredUpcoming) {
+                const upcoming = await epgGuide.getStoredUpcoming(channel.tvgId, channel.name).catch(() => []);
+                if (this._playId !== playId) return;
+                if (Array.isArray(upcoming) && upcoming.length) {
+                    this.updateNowPlaying(channel, { current: currentProgram, upcoming });
+                    return;
+                }
+            }
+
             // Fallback: Try to get EPG from Xtream API if available
             if (channel.sourceType === 'xtream' && channel.streamId) {
                 const epgData = await API.proxy.xtream.shortEpg(channel.sourceId, channel.streamId);
+                if (this._playId !== playId) return;
                 if (epgData && epgData.epg_listings && epgData.epg_listings.length > 0) {
                     const listings = epgData.epg_listings;
                     const now = Math.floor(Date.now() / 1000);
@@ -1937,6 +1948,7 @@ class VideoPlayer {
 
             this.updateNowPlaying(channel, null);
         } catch (err) {
+            if (this._playId !== playId) return;
             console.log('EPG data not available:', err.message);
             this.updateNowPlaying(channel, null);
         }
