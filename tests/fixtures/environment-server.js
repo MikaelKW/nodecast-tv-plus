@@ -128,6 +128,80 @@ function controlledGuideXml() {
 </tv>`;
 }
 
+const catchupTimeZone = 'Europe/Amsterdam';
+const catchupRequests = [];
+
+function isCatchupAccount(username) {
+    return typeof username === 'string' && username.startsWith('catchup-');
+}
+
+// Accounts named catchup-single-* model a provider subscription limited to
+// one stream: a second concurrent live or archive connection is refused.
+const singleStreamStats = new Map();
+
+function isSingleStreamAccount(username) {
+    return typeof username === 'string' && username.startsWith('catchup-single-');
+}
+
+function singleStreamStatsFor(username) {
+    if (!singleStreamStats.has(username)) {
+        singleStreamStats.set(username, { active: 0, maxActive: 0, total: 0, refused: [] });
+    }
+    return singleStreamStats.get(username);
+}
+
+// Streams the file at about twice its playback rate, so the connection stays
+// open while the browser plays, as a provider stream does.
+function sendSingleStream(req, res, username, filePath, contentType) {
+    const stats = singleStreamStatsFor(username);
+    const requestPath = decodeURIComponent(new URL(req.url, 'http://127.0.0.1').pathname)
+        .replace(/^\/xtream\/(live|timeshift)\/[^/]+\/[^/]+\//, '/$1/');
+    if (stats.active >= 1) {
+        stats.refused.push(requestPath);
+        res.writeHead(403, { 'Content-Type': 'text/plain', 'Access-Control-Allow-Origin': '*' });
+        return res.end('Maximum number of connections reached');
+    }
+    stats.active += 1;
+    stats.total += 1;
+    stats.maxActive = Math.max(stats.maxActive, stats.active);
+    res.on('close', () => { stats.active -= 1; });
+
+    const data = fs.readFileSync(filePath);
+    const chunkSize = Math.max(188 * 64, Math.ceil(data.length / 45 * 2 / 10));
+    res.writeHead(200, { 'Content-Type': contentType, 'Access-Control-Allow-Origin': '*' });
+    let offset = 0;
+    const timer = setInterval(() => {
+        if (res.destroyed) return clearInterval(timer);
+        res.write(data.subarray(offset, offset + chunkSize));
+        offset += chunkSize;
+        if (offset >= data.length) {
+            clearInterval(timer);
+            res.end();
+        }
+    }, 100);
+    res.on('close', () => clearInterval(timer));
+}
+
+// One archived programme that ended twenty minutes ago and one upcoming.
+function catchupGuideXml() {
+    const minute = 60 * 1000;
+    const now = Math.floor(Date.now() / minute) * minute;
+    const archivedStart = new Date(now - 80 * minute);
+    const archivedStop = new Date(now - 20 * minute);
+    const upcomingStop = new Date(now + 60 * minute);
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<tv generator-info-name="NodeCast TV Plus tests">
+  <channel id="visibility.live.test"><display-name>Controlled Visibility Channel</display-name></channel>
+  <programme start="${xmltvTimestamp(archivedStart)}" stop="${xmltvTimestamp(archivedStop)}" channel="visibility.live.test">
+    <title>Archived Test Programme</title>
+    <desc>Played back from the provider archive.</desc>
+  </programme>
+  <programme start="${xmltvTimestamp(archivedStop)}" stop="${xmltvTimestamp(upcomingStop)}" channel="visibility.live.test">
+    <title>Current Test Programme</title>
+  </programme>
+</tv>`;
+}
+
 function generateMedia() {
     const ffmpegPath = resolveFFmpegPath().path;
     if (!ffmpegPath) {
@@ -352,6 +426,9 @@ async function start() {
             }
 
             const action = requestUrl.searchParams.get('action');
+            // Accounts named catchup-* model a provider with a TV archive in
+            // a non-UTC time zone; other suites keep the plain account.
+            const archiveAccount = isCatchupAccount(username);
             let response;
             if (!action) {
                 response = {
@@ -365,7 +442,7 @@ async function start() {
                         url: '127.0.0.1',
                         port: String(fixturePort),
                         server_protocol: 'http',
-                        timezone: 'UTC',
+                        timezone: archiveAccount ? catchupTimeZone : 'UTC',
                         timestamp_now: Math.floor(Date.now() / 1000)
                     }
                 };
@@ -385,7 +462,8 @@ async function start() {
                     epg_channel_id: 'visibility.live.test',
                     added: '1784073598',
                     category_id: '15',
-                    container_extension: 'm3u8'
+                    container_extension: 'm3u8',
+                    ...(archiveAccount ? { tv_archive: 1, tv_archive_duration: 2 } : {})
                 }];
             } else if (action === 'get_vod_categories') {
                 response = [{ category_id: '16', category_name: 'Visibility Movie Test', parent_id: 0 }];
@@ -458,7 +536,31 @@ async function start() {
 
         if (pathname === '/xtream/xmltv.php' || pathname === '/xtream-collision/xmltv.php') {
             res.writeHead(200, { 'Content-Type': 'application/xml', 'Access-Control-Allow-Origin': '*' });
+            if (isCatchupAccount(requestUrl.searchParams.get('username'))) return res.end(catchupGuideXml());
             return res.end('<?xml version="1.0" encoding="UTF-8"?><tv></tv>');
+        }
+
+        // Provider TV archive: /timeshift/user/pass/minutes/YYYY-MM-DD:HH-MM/id.ts
+        if (pathname.startsWith('/xtream/timeshift/')) {
+            catchupRequests.push(decodeURIComponent(pathname.slice('/xtream'.length)));
+            const username = decodeURIComponent(pathname.split('/')[3] || '');
+            if (isSingleStreamAccount(username)) return sendSingleStream(req, res, username, remuxMediaPath, 'video/mp2t');
+            return sendFile(req, res, remuxMediaPath, 'video/mp2t');
+        }
+        if (pathname === '/catchup-requests') {
+            res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+            return res.end(JSON.stringify(catchupRequests));
+        }
+        // Live MPEG-TS for the single-stream account: /live/user/pass/id.ts
+        if (pathname.startsWith('/xtream/live/') && pathname.endsWith('.ts')) {
+            const username = decodeURIComponent(pathname.split('/')[3] || '');
+            if (isSingleStreamAccount(username)) return sendSingleStream(req, res, username, remuxMediaPath, 'video/mp2t');
+        }
+        if (pathname === '/single-stream-connections') {
+            const stats = singleStreamStats.get(requestUrl.searchParams.get('username') || '')
+                || { active: 0, maxActive: 0, total: 0, refused: [] };
+            res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+            return res.end(JSON.stringify(stats));
         }
 
         if (pathname === '/sample.mp4') return sendFile(req, res, mediaPath, 'video/mp4');

@@ -56,6 +56,9 @@ jobs:
       - name: Run reverse-proxy subpath tests
         run: npm run test:e2e:subpath
 
+      - name: Run catch-up browser tests
+        run: npm run test:e2e:catchup
+
       - name: Run passkey browser tests
         run: npm run test:e2e:passkeys
 
