@@ -973,12 +973,14 @@ class WatchPage {
                 if (this.playbackQuality !== 'auto') {
                     await this.startQualityPlayback(url, this.playbackQuality, info, diagnosticPlayId);
                     return;
-                } else if (info.needsTranscode || settings.upscaleEnabled) {
-                    console.log(`[WatchPage] Auto: Using HLS transcode session (${settings.upscaleEnabled ? 'Upscaling' : 'Incompatible audio/video'})`);
+                } else if (info.needsTranscode || settings.upscaleEnabled || settings.forceVideoTranscode) {
+                    // Force Video Transcode takes priority over the automatic copy and remux paths.
+                    const shouldEncode = settings.upscaleEnabled || settings.forceVideoTranscode;
+                    console.log(`[WatchPage] Auto: Using HLS transcode session (${settings.upscaleEnabled ? 'Upscaling' : shouldEncode ? 'Force Video Transcode' : 'Incompatible audio/video'})`);
 
                     // Heuristic: If video is h264/compat, copy video. Usage: Audio fix. 
-                    // BUT: If upscaling is enabled, we MUST encode.
-                    const videoMode = (info.video && info.video.includes('h264') && !settings.upscaleEnabled) ? 'copy' : 'encode';
+                    // BUT: If upscaling or Force Video Transcode is enabled, we MUST encode.
+                    const videoMode = (info.video && info.video.includes('h264') && !shouldEncode) ? 'copy' : 'encode';
                     const statusText = videoMode === 'copy' ? 'Transcoding (Audio)' : (settings.upscaleEnabled ? 'Upscaling' : 'Transcoding (Video)');
                     const statusMode = settings.upscaleEnabled ? 'upscaling' : 'transcoding';
 
@@ -990,6 +992,9 @@ class WatchPage {
                         audioCodec: info.audio,
                         audioChannels: info.audioChannels,
                         videoHeight: info.height,
+                        // Sending the probed audio codec enables the server's
+                        // smart copy, so keep Force Audio Transcode explicit.
+                        ...(settings.forceTranscode ? { forceAudioTranscode: true } : {}),
                         ...this.getSelectedAudioOptions(info)
                     }, diagnosticPlayId);
                     this.assertPlaybackRequestCurrent(diagnosticPlayId);
@@ -1055,6 +1060,8 @@ class WatchPage {
             const playlistUrl = await this.startTranscodeSession(url, {
                 videoMode: 'encode',
                 seekOffset: this.resumeTime,
+                // Lets the server keep a lower-resolution source below Max Resolution.
+                videoHeight: Number(this.currentStreamInfo?.height) || undefined,
                 ...this.getSelectedAudioOptions()
             }, diagnosticPlayId);
             this.assertPlaybackRequestCurrent(diagnosticPlayId);
