@@ -103,7 +103,6 @@
         "@ffprobe-installer/linux-arm64": true,
         "@ffprobe-installer/linux-ia32": true,
         "@ffprobe-installer/linux-x64": true,
-        "better-sqlite3": true,
         "ffmpeg-static": true
     },
     "overrides": {
