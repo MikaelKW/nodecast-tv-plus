@@ -992,6 +992,9 @@ class WatchPage {
                         audioCodec: info.audio,
                         audioChannels: info.audioChannels,
                         videoHeight: info.height,
+                        // Sending the probed audio codec enables the server's
+                        // smart copy, so keep Force Audio Transcode explicit.
+                        ...(settings.forceTranscode ? { forceAudioTranscode: true } : {}),
                         ...this.getSelectedAudioOptions(info)
                     }, diagnosticPlayId);
                     this.assertPlaybackRequestCurrent(diagnosticPlayId);
