@@ -628,7 +628,7 @@ class ChannelList {
                data-url="${this.escapeHtml(channel.url || '')}"
                data-render-id="${this.escapeHtml(renderId)}"
                data-render-group="${this.escapeHtml(renderGroup)}">
-            <img class="channel-logo" src="${this.escapeHtml(this.getProxiedImageUrl(channel.tvgLogo))}" 
+            <img class="channel-logo" src="${this.escapeHtml(this.getProxiedImageUrl(channel.tvgLogo))}" referrerpolicy="no-referrer" 
                  alt="" onerror="this.onerror=null;this.src='img/placeholder.png'">
             <div class="channel-info">
               <div class="channel-name">${this.escapeHtml(channel.name)}</div>
@@ -741,7 +741,7 @@ class ChannelList {
                data-url="${this.escapeHtml(channel.url || '')}"
                data-render-id="${this.escapeHtml(renderId)}"
                data-render-group="${this.escapeHtml(renderGroup)}">
-            <img class="channel-logo" src="${this.escapeHtml(this.getProxiedImageUrl(channel.tvgLogo))}" 
+            <img class="channel-logo" src="${this.escapeHtml(this.getProxiedImageUrl(channel.tvgLogo))}" referrerpolicy="no-referrer" 
                  alt="" onerror="this.onerror=null;this.src='img/placeholder.png'">
             <div class="channel-info">
               <div class="channel-name">${this.escapeHtml(channel.name)}</div>
@@ -1259,7 +1259,7 @@ class ChannelList {
         div.dataset.url = channel.url || '';
 
         div.innerHTML = `
-            <img class="channel-logo" src="${this.escapeHtml(this.getProxiedImageUrl(channel.tvgLogo))}" 
+            <img class="channel-logo" src="${this.escapeHtml(this.getProxiedImageUrl(channel.tvgLogo))}" referrerpolicy="no-referrer" 
                  alt="" onerror="this.onerror=null;this.src='img/placeholder.png'">
             <div class="channel-info">
               <div class="channel-name">${this.escapeHtml(channel.name)}</div>
@@ -1985,7 +1985,7 @@ class ChannelList {
                data-url="${this.escapeHtml(channel.url || '')}"
                data-render-id="${this.escapeHtml(renderId)}"
                data-render-group="${this.escapeHtml(groupName)}">
-            <img class="channel-logo" src="${this.escapeHtml(this.getProxiedImageUrl(channel.tvgLogo))}"
+            <img class="channel-logo" src="${this.escapeHtml(this.getProxiedImageUrl(channel.tvgLogo))}" referrerpolicy="no-referrer"
                  alt="" onerror="this.onerror=null;this.src='img/placeholder.png'">
             <div class="channel-info">
               <div class="channel-name">${this.isFlatMode() && channel.channelNumber !== null && channel.channelNumber !== undefined ? `<span class="channel-number">${this.escapeHtml(String(channel.channelNumber))}</span>` : ''}${this.escapeHtml(channel.name)}</div>
@@ -2543,7 +2543,7 @@ class ChannelList {
         modalBody.innerHTML = `
             <div class="epg-info-modal">
                 <div class="channel-details">
-                    <img class="channel-logo" src="${this.escapeHtml(this.getProxiedImageUrl(channel.tvgLogo))}" 
+                    <img class="channel-logo" src="${this.escapeHtml(this.getProxiedImageUrl(channel.tvgLogo))}" referrerpolicy="no-referrer" 
                          onerror="this.onerror=null;this.src='img/placeholder.png'" />
                     <div class="channel-meta">
                         <p><strong>Group:</strong> ${this.escapeHtml(channel.groupTitle || 'Uncategorized')}</p>
