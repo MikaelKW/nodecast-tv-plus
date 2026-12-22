@@ -24,7 +24,7 @@
         "test:variants": "node scripts/channel-variant-test.js",
         "test:catalogue-resilience": "node scripts/channel-catalogue-resilience-test.js && node scripts/live-catalogue-lifecycle-test.js",
         "test:catalogue-search": "node scripts/catalogue-search-test.js",
-        "test:transcode": "node scripts/transcode-test.js",
+        "test:transcode": "node --test scripts/transcode-readiness-test.js && node scripts/transcode-test.js",
         "test:subtitle": "node scripts/subtitle-test.js",
         "test:vod-duration": "node scripts/vod-duration-test.js",
         "test:channel-sidebar": "node scripts/channel-sidebar-resize-test.js",

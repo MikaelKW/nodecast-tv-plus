@@ -16,6 +16,7 @@ const { spawnMediaTool } = require('./mediaToolNetwork');
 const path = require('path');
 const fs = require('fs').promises;
 const crypto = require('crypto');
+const { performance } = require('node:perf_hooks');
 const EventEmitter = require('events');
 const hwDetect = require('./hwDetect');
 const { FFMPEG_PROTOCOL_WHITELIST, redactText, redactUrl, validateHttpUrl } = require('./urlSecurity');
@@ -72,6 +73,12 @@ function selectedPathReason(args) {
  */
 function generateSessionId() {
     return crypto.randomBytes(8).toString('hex');
+}
+
+function retiredSessionError() {
+    const error = new Error('Transcode session was replaced before startup completed');
+    error.statusCode = 409;
+    return error;
 }
 
 function normalizePlaybackLeaseId(value) {
@@ -171,11 +178,7 @@ class TranscodeSession extends EventEmitter {
      * Start the transcoding process
      */
     async start() {
-        if (this.retired) {
-            const error = new Error('Transcode session was replaced before startup completed');
-            error.statusCode = 409;
-            throw error;
-        }
+        if (this.retired) throw retiredSessionError();
         if (this.status === 'running' || this.process) {
             return;
         }
@@ -190,10 +193,19 @@ class TranscodeSession extends EventEmitter {
         try {
             await fs.mkdir(this.dir, { recursive: true });
         } catch (err) {
+            if (this.retired) throw retiredSessionError();
             this.status = 'error';
             this.error = err.message;
             this.recordDiagnosticFailure('startup_error');
             throw err;
+        }
+
+        if (this.retired) {
+            // The cleanup may have finished before the directory was created.
+            await fs.rm(this.dir, { recursive: true, force: true }).catch(err => {
+                console.error(`[TranscodeSession ${this.id}] Failed to cleanup:`, err.message);
+            });
+            throw retiredSessionError();
         }
 
         // Build FFmpeg arguments for HLS output
@@ -781,15 +793,17 @@ class TranscodeSession extends EventEmitter {
      * Wait for playlist to be ready (with timeout)
      */
     async waitForPlaylist(timeoutMs = 10000) {
-        const startTime = Date.now();
-        while (Date.now() - startTime < timeoutMs) {
-            if (await this.isPlaylistReady()) {
-                return true;
-            }
-            if (this.status === 'error' || this.status === 'stopped') {
-                return false;
-            }
-            await new Promise(resolve => setTimeout(resolve, 200));
+        const deadline = performance.now() + timeoutMs;
+        const cancelled = () => this.retired || this.status === 'error';
+        while (!cancelled()) {
+            const ready = await this.isPlaylistReady();
+            if (cancelled()) return false;
+            // A short, completed input can exit cleanly before the first poll.
+            if (ready) return true;
+            const remaining = deadline - performance.now();
+            if (remaining <= 0 || this.status === 'stopped') return false;
+            // Check once more at the deadline without sleeping past it.
+            await new Promise(resolve => setTimeout(resolve, Math.ceil(Math.min(200, remaining))));
         }
         return false;
     }
