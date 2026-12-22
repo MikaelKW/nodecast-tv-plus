@@ -35,7 +35,8 @@ const {
     releasePlaybackLease,
     refreshPlaybackLease,
     cleanupStaleSessions,
-    normalizePlaybackLeaseId
+    normalizePlaybackLeaseId,
+    SEGMENT_DURATION
 } = require('../server/services/transcodeSession');
 const { parseMaxResolutionOverride } = require('../server/services/playbackQuality');
 const { parseOptionalStreamIndex } = require('../server/services/mediaSelection');
@@ -347,6 +348,25 @@ async function main() {
         videoCodec: 'h264'
     });
     const liveArgs = liveSession.buildFFmpegArgs();
+    assert.equal(liveArgs.includes('-force_key_frames'), false, 'Live video copy keeps the input keyframes.');
+
+    const encodedOptions = { livePlayback: true, videoMode: 'encode', hwEncoder: 'software' };
+    const softwareLiveArgs = new TranscodeSession('https://example.com/live-source', encodedOptions).buildFFmpegArgs();
+    const forceKeyframe = softwareLiveArgs.indexOf('-force_key_frames');
+    assert.ok(forceKeyframe > softwareLiveArgs.indexOf('-i'));
+    assert.ok(forceKeyframe < softwareLiveArgs.indexOf('-hls_time'));
+    assert.equal(softwareLiveArgs[forceKeyframe + 1], `expr:gte(t,n_forced*${SEGMENT_DURATION})`);
+    assert.equal(softwareLiveArgs.filter(arg => arg === '-force_key_frames').length, 1);
+
+    for (const options of [
+        { ...encodedOptions, livePlayback: false },
+        ...['nvenc', 'amf', 'vaapi', 'qsv'].map(hwEncoder => ({ ...encodedOptions, hwEncoder }))
+    ]) {
+        const args = new TranscodeSession('https://example.com/source', options).buildFFmpegArgs();
+        assert.equal(args.includes('-force_key_frames'), false,
+            'On-demand and hardware encoding must retain their existing keyframe behavior.');
+    }
+
     for (const reconnectFlag of HTTP_RECONNECT_ARGS.filter(argument => argument.startsWith('-'))) {
         assert.equal(
             liveArgs.includes(reconnectFlag),
