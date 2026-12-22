@@ -16,6 +16,35 @@ const activeSyncs = new Set(); // sourceId
 const activeEpgSyncs = new Set(); // sourceId
 const epgSourceGenerations = new Map(); // sourceId -> deletion invalidation generation
 const DEFAULT_SYNC_INTERVAL_HOURS = Number(getDefaultSettings().epgRefreshInterval);
+const ACTIVE_SYNC_RECHECK_MS = 5000;
+
+async function readIntervalHours() {
+    // Old settings that could not be rewritten still need a safe schedule.
+    return intervalHours((await settings.get()).epgRefreshInterval) ?? DEFAULT_SYNC_INTERVAL_HOURS;
+}
+
+function getSyncStatus(id) {
+    return getDb().prepare("SELECT status, last_sync FROM sync_status WHERE source_id = ? AND type = 'all'").get(id);
+}
+
+function validSyncTime(status, now) {
+    const time = status?.last_sync;
+    return Number.isSafeInteger(time) && time > 0 && time <= now;
+}
+
+function reusableM3uImportTime(source, reuseWithinMs, now = Date.now()) {
+    if (source.type !== 'm3u' || reuseWithinMs <= 0) return null;
+    const baseline = source.catalogueBaseline;
+    if (!Number.isSafeInteger(baseline?.completedAt) || baseline.completedAt <= 0
+        || baseline.connectionRevision !== sourceConnectionRevision(source)) return null;
+
+    const status = getSyncStatus(source.id);
+    if (status?.status !== 'success' || !validSyncTime(status, now)
+        || status.last_sync < baseline.completedAt || now - status.last_sync >= reuseWithinMs) return null;
+    // Legacy readiness metadata alone does not prove the SQLite catalogue is present.
+    const row = getDb().prepare("SELECT 1 FROM playlist_items WHERE source_id = ? AND type = 'live' LIMIT 1").get(source.id);
+    return row ? status.last_sync : null;
+}
 
 function normalizeChannelNumber(value) {
     if (value === null || value === undefined || String(value).trim() === '') return null;
@@ -25,9 +54,12 @@ function normalizeChannelNumber(value) {
 
 class SyncService {
     constructor({ createProgress = createImportProgress } = {}) {
-        this.lastSyncTime = null; // Track when global sync last completed
+        this.lastSyncTime = null; // Latest successful refresh observed by a global or scheduled pass
         this._syncTimer = null;   // Server-side sync timer
-        this._currentInterval = null;
+        this._schedule = null;
+        this._timerRequest = 0;
+        this._scheduledRun = null;
+        this._startupRun = null;
         this._catalogueReadinessListeners = new Set();
         this._createImportProgress = createProgress;
     }
@@ -44,10 +76,16 @@ class SyncService {
     }
 
     /**
-     * Get when the last global sync completed
+     * Get the latest successful refresh observed by a global or scheduled pass
      */
     getLastSyncTime() {
         return this.lastSyncTime;
+    }
+
+    rememberSyncTime(completedAt) {
+        if (Number.isSafeInteger(completedAt) && (!this.lastSyncTime || completedAt > this.lastSyncTime.getTime())) {
+            this.lastSyncTime = new Date(completedAt);
+        }
     }
 
     /**
@@ -64,60 +102,110 @@ class SyncService {
      * Should be called once on server startup after initial sync
      */
     async startSyncTimer() {
+        const request = ++this._timerRequest;
         if (process.env.NODECAST_DISABLE_BACKGROUND_JOBS === 'true') {
             this.stopSyncTimer();
             console.log('[Test] Background sync timer disabled');
             return;
         }
 
-        // Get interval from settings
-        const currentSettings = await settings.get();
-        // Check the value again at the consumer, including on installations
-        // where old settings could not be rewritten.
-        const hours = intervalHours(currentSettings.epgRefreshInterval) ?? DEFAULT_SYNC_INTERVAL_HOURS;
-
-        // If interval is 0, don't start timer (manual only mode)
+        const hours = await readIntervalHours();
+        if (this._timerRequest !== request) return;
+        const intervalMs = hours * HOUR_MS;
+        if (this._schedule?.intervalMs === intervalMs) return;
+        this.stopSyncTimer();
         if (hours === 0) {
             console.log('[Sync] Auto-sync disabled (manual only mode)');
-            this.stopSyncTimer();
-            this._currentInterval = 0;
             return;
         }
 
-        const intervalMs = hours * HOUR_MS;
-
-        // Don't restart if interval hasn't changed and timer exists
-        if (this._currentInterval === hours && this._syncTimer) {
-            console.log(`[Sync] Timer already running for ${hours} hours, not restarting`);
-            return;
-        }
-
-        // Clear existing timer
-        this.stopSyncTimer();
-
-        const nextSyncTime = new Date(Date.now() + intervalMs);
         console.log(`[Sync] Starting server-side sync timer: every ${hours} hours`);
-        console.log(`[Sync] Next scheduled sync at: ${nextSyncTime.toLocaleString()}`);
+        const schedule = { intervalMs, nextOtherAt: Date.now() + intervalMs };
+        this._schedule = schedule;
+        await this.armSyncTimer(schedule);
+    }
 
-        this._syncTimer = setInterval(async () => {
-            console.log('[Sync] Scheduled sync triggered');
-            await this.syncAll();
-            // Log next sync time
-            const next = new Date(Date.now() + intervalMs);
-            console.log(`[Sync] Next scheduled sync at: ${next.toLocaleString()}`);
-        }, intervalMs);
+    async readSyncSchedule(schedule) {
+        const enabled = (await sources.getAll()).filter(source => source.enabled);
+        const now = Date.now();
+        const entries = enabled.map(source => {
+            let dueAt = schedule.nextOtherAt;
+            if (source.type === 'm3u') {
+                const status = getSyncStatus(source.id);
+                // Failed attempts are retried at the normal cadence, not on every wake.
+                if (validSyncTime(status, now)) dueAt = status.last_sync + schedule.intervalMs;
+                if (dueAt <= now && activeSyncs.has(source.id)) dueAt = now + ACTIVE_SYNC_RECHECK_MS;
+            }
+            return { source, dueAt };
+        });
+        return { entries, now };
+    }
 
-        this._currentInterval = hours;
+    async armSyncTimer(schedule, retry = false) {
+        if (this._schedule !== schedule) return;
+        const activeRun = this._startupRun || this._scheduledRun;
+        if (activeRun) {
+            // Settings can reschedule while an import batch is active. Wait for
+            // that batch without making the settings request wait for providers.
+            const arm = () => this.armSyncTimer(schedule, retry);
+            void activeRun.then(arm, arm);
+            return;
+        }
+        let next = Date.now() + schedule.intervalMs;
+        if (!retry) {
+            try {
+                const { entries } = await this.readSyncSchedule(schedule);
+                next = entries.reduce((earliest, entry) => Math.min(earliest, entry.dueAt), schedule.nextOtherAt);
+            } catch (error) {
+                console.error('[Sync] Could not read refresh schedule:', redactText(error.message));
+            }
+        }
+        if (this._schedule !== schedule) return;
+        this._syncTimer = setTimeout(() => this.runScheduledSync(schedule), Math.max(1000, next - Date.now()));
+    }
+
+    async runScheduledSync(schedule) {
+        if (this._schedule !== schedule) return;
+        this._syncTimer = null;
+        if (this._startupRun) return this.armSyncTimer(schedule);
+        const run = this.syncScheduledSources(schedule);
+        this._scheduledRun = run;
+        let retry = false;
+        try {
+            await run;
+        } catch (error) {
+            console.error('[Sync] Scheduled refresh failed:', redactText(error.message));
+            retry = true;
+        } finally {
+            this._scheduledRun = null;
+        }
+        await this.armSyncTimer(schedule, retry);
+    }
+
+    async syncScheduledSources(schedule) {
+        const { entries, now } = await this.readSyncSchedule(schedule);
+        // Retain the old cadence for other source types when waking early for M3U.
+        if (now >= schedule.nextOtherAt) schedule.nextOtherAt = now + schedule.intervalMs;
+        for (const { source, dueAt } of entries) {
+            if (this._schedule !== schedule) return;
+            if (dueAt > now) continue;
+            const result = await this.syncSource(source.id, {
+                // Recheck a pending M3U after earlier work in this batch, in case a
+                // manual refresh completed while this scheduler was busy.
+                reuseWithinMs: schedule.intervalMs
+            });
+            this.rememberSyncTime(result?.completedAt);
+        }
     }
 
     /**
      * Stop the server-side sync timer
      */
     stopSyncTimer() {
-        if (this._syncTimer) {
-            clearInterval(this._syncTimer);
-            this._syncTimer = null;
-        }
+        this._timerRequest++;
+        this._schedule = null;
+        if (this._syncTimer) clearTimeout(this._syncTimer);
+        this._syncTimer = null;
     }
 
     /**
@@ -131,9 +219,22 @@ class SyncService {
     /**
      * Sync all enabled sources
      */
-    async syncAll({ startup = false, initialImportIds = new Set() } = {}) {
+    syncAll({ startup = false, initialImportIds = new Set() } = {}) {
+        const run = this.syncAllSources(startup, initialImportIds);
+        if (startup) {
+            this._startupRun = run;
+            const finish = () => {
+                if (this._startupRun === run) this._startupRun = null;
+            };
+            void run.then(finish, finish);
+        }
+        return run;
+    }
+
+    async syncAllSources(startup, initialImportIds) {
         console.log('[Sync] Starting global sync...');
         try {
+            const reuseWithinMs = startup ? (await readIntervalHours()) * HOUR_MS : 0;
             const allSources = await sources.getAll();
             if (startup) allSources.sort((a, b) => (
                 (initialImportIds.has(a.id) ? 0 : a.type === 'epg' ? 2 : 1)
@@ -144,8 +245,9 @@ class SyncService {
                 if (source.enabled) {
                     // Run sequentially to not overload
                     const result = await this.syncSource(source.id, {
-                        initialImport: initialImportIds.has(source.id), skipGuide: startup
+                        initialImport: initialImportIds.has(source.id), skipGuide: startup, reuseWithinMs
                     });
+                    this.rememberSyncTime(result?.completedAt);
                     if (startup && source.type === 'xtream' && result?.status === 'success') {
                         deferredGuides.push({ id: source.id, revision: result.connectionRevision });
                     }
@@ -155,8 +257,7 @@ class SyncService {
                 try { await this.syncDeferredGuide(guide.id, guide.revision); }
                 catch { console.warn('[Sync] Initial optional guide refresh failed'); }
             }
-            this.lastSyncTime = new Date();
-            console.log('[Sync] Global sync completed at', this.lastSyncTime.toISOString());
+            console.log('[Sync] Global sync completed at', new Date().toISOString());
         } catch (err) {
             console.error('[Sync] Global sync failed:', redactText(err?.stack || err));
         }
@@ -178,7 +279,7 @@ class SyncService {
     /**
      * Start sync for a source
      */
-    async syncSource(sourceId, { initialImport = false, skipGuide = false } = {}) {
+    async syncSource(sourceId, { initialImport = false, skipGuide = false, reuseWithinMs = 0 } = {}) {
         const traceId = diagnosticEvents.createTraceId();
         const record = (event, reason) => diagnosticEvents.record({ traceId, event, reason, sourceId });
         if (activeSyncs.has(sourceId)) {
@@ -188,11 +289,11 @@ class SyncService {
         }
 
         activeSyncs.add(sourceId);
-        record('sync_start', 'sync_requested');
         let sourceMissing = false;
         let connectionRevision;
         let progress;
         let catalogueFinished = false;
+        let completedAt;
 
         try {
             const db = getDb();
@@ -206,14 +307,20 @@ class SyncService {
 
             source.url = validateHttpUrl(source.url, 'Source URL');
 
-            console.log(`[Sync] Starting sync for source ${source.name} (ID: ${sourceId})`);
-
             if (!source.enabled) {
                 console.log(`[Sync] Skipping disabled source ${source.name}`);
                 record('sync_skipped', 'source_disabled');
-                activeSyncs.delete(sourceId);
                 return;
             }
+
+            const reusedAt = initialImport ? null : reusableM3uImportTime(source, reuseWithinMs);
+            if (reusedAt !== null) {
+                console.log(`[Sync] Reusing a fresh saved M3U catalogue (ID: ${sourceId})`);
+                return { status: 'reused', completedAt: reusedAt };
+            }
+
+            console.log(`[Sync] Starting sync for source ${source.name} (ID: ${sourceId})`);
+            record('sync_start', 'sync_requested');
 
             // Update status
             this.updateSyncStatus(sourceId, 'all', 'syncing');
@@ -221,7 +328,7 @@ class SyncService {
             const catalogueComplete = async () => {
                 progress?.check();
                 const accepted = await sources.recordCatalogueImport(source.id, connectionRevision);
-                this.updateSyncStatus(sourceId, 'all', 'success');
+                completedAt = this.updateSyncStatus(sourceId, 'all', 'success');
                 catalogueFinished = true;
                 progress?.dispose();
                 if (accepted) this.notifyCatalogueReadiness({ kind: 'catalogue', sourceId: source.id, connectionRevision });
@@ -236,10 +343,10 @@ class SyncService {
                 await this.syncEpg(source);
             }
 
-            if (!catalogueFinished) this.updateSyncStatus(sourceId, 'all', 'success');
+            if (!catalogueFinished) completedAt = this.updateSyncStatus(sourceId, 'all', 'success');
             console.log(`[Sync] Completed sync for source ${source.name}`);
             record('sync_completed', 'sync_completed');
-            return { status: 'success', connectionRevision };
+            return { status: 'success', connectionRevision, completedAt };
 
         } catch (err) {
             console.error(`[Sync] Failed sync for source ${sourceId}:`, redactText(err?.stack || err));
@@ -267,10 +374,12 @@ class SyncService {
                 status = excluded.status,
                 error = excluded.error
         `);
-        stmt.run(sourceId, type, Date.now(), status, error);
+        const now = Date.now();
+        stmt.run(sourceId, type, now, status, error);
         if (type === 'all' && status === 'success') {
             catalogueRevisions.bump(sourceId);
         }
+        return now;
     }
 
     /**
