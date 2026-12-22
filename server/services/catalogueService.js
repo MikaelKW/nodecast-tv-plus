@@ -6,6 +6,24 @@ const MAX_PAGE_SIZE = 500;
 const MAX_SEARCH_LENGTH = 200;
 const UNCATEGORIZED_ID = '__uncategorized__';
 
+// The fixed type predicate matches the partial Home index. Playback and
+// visibility selection remain independent of the index.
+const RECENT_ITEMS_SQL = `
+    SELECT * FROM playlist_items p
+    WHERE p.type = ?
+      AND p.is_hidden = 0
+      AND p.type IN ('movie', 'series')
+      AND NOT EXISTS (
+          SELECT 1 FROM categories c
+          WHERE c.source_id = p.source_id
+            AND c.category_id = p.category_id
+            AND c.type = p.type
+            AND c.is_hidden = 1
+      )
+    ORDER BY p.added_at DESC
+    LIMIT ?
+`;
+
 function invalidRequest(message) {
     const error = new Error(message);
     error.statusCode = 400;
@@ -305,6 +323,7 @@ function getLiveChannelPage(sourceId, options = {}) {
 }
 
 module.exports = {
+    RECENT_ITEMS_SQL,
     DEFAULT_PAGE_SIZE,
     MAX_PAGE_SIZE,
     UNCATEGORIZED_ID,

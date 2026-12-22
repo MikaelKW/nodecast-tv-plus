@@ -108,6 +108,13 @@ function initSchema() {
     migrateStoredM3uMediaUrls();
     migrateCatalogueIdentities(db);
 
+    // Home only requests visible movies and series, not live channels.
+    db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_recent_visible_vod
+            ON playlist_items(type, added_at DESC)
+            WHERE is_hidden = 0 AND type IN ('movie', 'series');
+    `);
+
     // EPG Programs
     // Optimized for range queries
     db.exec(`
