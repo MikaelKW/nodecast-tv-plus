@@ -60,7 +60,7 @@
         "test:session-isolation": "node scripts/session-cookie-isolation-test.js",
         "test:session-invalidation": "node scripts/session-invalidation-test.js",
         "test:performance": "node scripts/large-provider-performance-test.js",
-        "test:favorite-channels": "node scripts/favorite-channels-test.js",
+        "test:favorite-channels": "node scripts/favorite-channels-test.js && node --test scripts/home-independent-sections-test.js",
         "test:watch-history": "node scripts/watch-history-identity-test.js",
         "benchmark:catalogue": "node --expose-gc scripts/large-catalogue-benchmark.js",
         "test:content-visibility": "node scripts/content-visibility-test.js",
