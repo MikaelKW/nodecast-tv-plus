@@ -84,6 +84,7 @@
         "express": "^4.22.2",
         "express-rate-limit": "^8.7.6",
         "express-session": "^1.19.0",
+        "hls.js": "1.5.7",
         "jsonwebtoken": "^9.0.3",
         "otpauth": "^9.6.0",
         "passport": "^0.7.0",
