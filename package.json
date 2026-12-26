@@ -98,6 +98,7 @@
         "ffmpeg-static": "^5.3.0"
     },
     "allowScripts": {
+        "better-sqlite3": false,
         "@ffprobe-installer/darwin-arm64": true,
         "@ffprobe-installer/darwin-x64": true,
         "@ffprobe-installer/linux-arm": true,
