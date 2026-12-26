@@ -598,6 +598,10 @@ The normal Docker installation above uses a published image and does **not** bui
 
 Installing or running from source requires Node.js 22 or newer. Node.js 24 is recommended for new source installations. Existing source installations on Node.js 20 or earlier need to upgrade Node.js before upgrading Plus. The official Docker images already include Node.js 24.
 
+On Linux, source installs using npm 10 also require Python 3, make and a C++ compiler. For example, Debian and Ubuntu provide these with `sudo apt-get install python3 make g++`. npm 10 ignores the install-script policy and runs an inferred native build for SQLite, even though the package includes its binding. The tested npm 11.21 and npm 12 source-install paths skip that unnecessary build through the policy in `package.json`. These source-install requirements do not apply when using the published Docker images.
+
+After installing source dependencies, `node scripts/source-install-check.js` verifies a SQLite query and runs both bundled media tools, including generating and probing a short synthetic audio file. Source installs allow the bundled FFmpeg and FFprobe installer scripts; Docker builds skip those scripts because the image supplies its own media tools.
+
 For development:
 
 ```bash
