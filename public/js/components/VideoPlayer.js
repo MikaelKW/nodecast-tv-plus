@@ -1209,6 +1209,9 @@ class VideoPlayer {
                     this.getCaptionTracks().setProbe(info, streamUrl);
 
                     const shouldUpscale = this.settings.upscaleEnabled && this.playbackQuality === 'auto';
+                    // Force Video Transcode takes priority over the automatic
+                    // copy and remux paths below.
+                    const shouldEncode = shouldUpscale || this.settings.forceVideoTranscode;
                     if (this.isQualityCapRestrictive(this.playbackQuality, info)) {
                         await this.startQualityPlayback(
                             channel,
@@ -1219,13 +1222,13 @@ class VideoPlayer {
                             playId
                         );
                         return;
-                    } else if (info.needsTranscode || shouldUpscale) {
-                        // Incompatible audio (AC3/EAC3/DTS) or Upscaling enabled - use transcode session
-                        console.log(`[Player] Auto: Using HLS transcode session (${shouldUpscale ? 'Upscaling' : 'Incompatible audio/video'})`);
+                    } else if (info.needsTranscode || shouldEncode) {
+                        // Incompatible audio (AC3/EAC3/DTS), Force Video Transcode or Upscaling - use transcode session
+                        console.log(`[Player] Auto: Using HLS transcode session (${shouldUpscale ? 'Upscaling' : shouldEncode ? 'Force Video Transcode' : 'Incompatible audio/video'})`);
 
                         // Heuristic: If video is h264, it's likely compatible, so only copy video (audio transcode only)
-                        // BUT: If upscaling is enabled, we MUST encode.
-                        const videoMode = (info.video && info.video.includes('h264') && !shouldUpscale) ? 'copy' : 'encode';
+                        // BUT: If upscaling or Force Video Transcode is enabled, we MUST encode.
+                        const videoMode = (info.video && info.video.includes('h264') && !shouldEncode) ? 'copy' : 'encode';
                         const statusText = videoMode === 'copy' ? 'Transcoding (Audio)' : (shouldUpscale ? 'Upscaling' : 'Transcoding (Video)');
                         const statusMode = shouldUpscale ? 'upscaling' : 'transcoding';
 
@@ -1235,7 +1238,10 @@ class VideoPlayer {
                             videoCodec: info.video,
                             audioCodec: info.audio,
                             audioChannels: info.audioChannels,
-                            videoHeight: info.height
+                            videoHeight: info.height,
+                            // Sending the probed audio codec enables the server's
+                            // smart copy, so keep Force Audio Transcode explicit.
+                            ...(this.settings.forceTranscode ? { forceAudioTranscode: true } : {})
                         }, playAbortController.signal);
                         if (this._playId !== playId) return;
                         this.currentUrl = playlistUrl; // Update currentUrl for HLS reload
@@ -1342,7 +1348,11 @@ class VideoPlayer {
                 this.updateTranscodeStatus(statusMode, statusText);
                 const playlistUrl = await this.startTranscodeSession(
                     streamUrl,
-                    { videoMode: 'encode' },
+                    {
+                        videoMode: 'encode',
+                        // Lets the server keep a lower-resolution source below Max Resolution.
+                        videoHeight: Number(qualitySourceInfo?.height) || undefined
+                    },
                     playAbortController.signal
                 );
                 if (this._playId !== playId) return;
