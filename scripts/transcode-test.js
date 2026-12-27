@@ -408,6 +408,31 @@ async function main() {
     });
     assert.equal(upscaled.buildScaleFilter('software', 1080), 'scale=-2:1080:flags=lanczos');
 
+    // Force Video Transcode: Max Resolution is a cap, never a target, when
+    // upscaling is off. A 1080p source with a 4K limit stays at 1080p.
+    const forcedKnown = new TranscodeSession('https://example.com/source', {
+        maxResolution: '4k',
+        videoMode: 'encode',
+        videoCodec: 'h264',
+        videoHeight: 1080
+    });
+    const forcedKnownArgs = forcedKnown.buildFFmpegArgs();
+    assert.equal(forcedKnownArgs[forcedKnownArgs.indexOf('-vf') + 1], 'scale=-2:1080');
+
+    // Without a known source height, FFmpeg caps at the decoded height.
+    const forcedUnknown = new TranscodeSession('https://example.com/source', {
+        maxResolution: '4k',
+        videoMode: 'encode',
+        videoCodec: 'h264'
+    });
+    const unknownHeightFilter = forcedUnknown.buildScaleFilter('software', 2160);
+    assert.equal(unknownHeightFilter, 'scale=-2:min(ih\\,2160)');
+    assert.equal(forcedUnknown.buildScaleFilter('nvenc', 2160), 'scale_cuda=-2:min(ih\\,2160):interp_algo=lanczos:format=nv12');
+    assert.equal(forcedUnknown.buildScaleFilter('vaapi', 2160), 'scale_vaapi=w=-2:h=min(ih\\,2160):format=nv12');
+    assert.equal(forcedUnknown.buildScaleFilter('qsv', 2160), 'scale_qsv=w=-2:h=min(ih\\,2160):format=nv12');
+    const forcedUnknownArgs = forcedUnknown.buildFFmpegArgs();
+    assert.equal(forcedUnknownArgs[forcedUnknownArgs.indexOf('-vf') + 1], unknownHeightFilter);
+
     const mediaPath = path.join(testRoot, 'sample.mp4');
     try {
         const generated = spawnSync(ffmpegPath, [
@@ -416,6 +441,24 @@ async function main() {
             '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-y', mediaPath
         ], { windowsHide: true, encoding: 'utf8' });
         assert.equal(generated.status, 0, generated.stderr || 'Failed to generate test media.');
+        // FFmpeg must accept the unknown-height filter exactly as it is passed
+        // to -vf and keep a smaller source at its own height.
+        for (const [filter, expectedHeight] of [[unknownHeightFilter, 90], ['scale=-2:min(ih\\,60)', 60]]) {
+            const scaledPath = path.join(testRoot, `scaled-${expectedHeight}.mp4`);
+            const scaled = spawnSync(ffmpegPath, [
+                '-hide_banner', '-loglevel', 'error', '-i', mediaPath,
+                '-vf', filter, '-frames:v', '1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-y', scaledPath
+            ], { windowsHide: true, encoding: 'utf8' });
+            assert.equal(scaled.status, 0, scaled.stderr || 'Failed to apply the scale filter.');
+            const scaledProbe = spawnSync(ffprobePath, [
+                '-v', 'error', '-select_streams', 'v:0',
+                '-show_entries', 'stream=height', '-of', 'csv=p=0', scaledPath
+            ], { windowsHide: true, encoding: 'utf8' });
+            assert.equal(scaledProbe.status, 0, scaledProbe.stderr || 'Failed to inspect scaled output.');
+            assert.equal(Number(scaledProbe.stdout.trim()), expectedHeight,
+                `${filter} must keep the source height within its cap.`);
+        }
+
         const retryableServer = await createTransientServer(mediaPath, 503);
         try {
             const result = await probe(retryableServer.url);
