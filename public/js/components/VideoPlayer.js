@@ -24,6 +24,7 @@ class VideoPlayer {
         this.nowPlaying = document.getElementById('now-playing');
         this.hls = null;
         this._playId = 0;
+        this._playbackCancellationId = 0;
         this.browserPlaybackAttempt = null;
         this.browserPlaybackRenewalTimer = null;
         this._startupPlaybackId = null;
@@ -1083,10 +1084,12 @@ class VideoPlayer {
         this.browserPlaybackAttempt = null;
     }
 
-    // Invalidate pre-player work when a different stream starts or Stop is used.
+    // Stream attempts can restart for transport fallback or a quality change.
+    // Only an explicit Stop cancels a pending selection here; ChannelList's
+    // selection token separately handles newer choices and leaving Live TV.
     capturePlaybackGeneration() {
-        const generation = this._playId;
-        return () => this._playId === generation;
+        const generation = this._playbackCancellationId || 0;
+        return () => (this._playbackCancellationId || 0) === generation;
     }
 
     /**
@@ -1997,6 +2000,7 @@ class VideoPlayer {
         this.captionTracks?.reset();
         this.finishBrowserPlayback(keepPlaybackRequest ? 'browser_replaced' : 'browser_stopped');
         if (!keepPlaybackRequest) {
+            this._playbackCancellationId = (this._playbackCancellationId || 0) + 1;
             this._playId += 1;
             this._playAbortController?.abort();
             this._playAbortController = null;
