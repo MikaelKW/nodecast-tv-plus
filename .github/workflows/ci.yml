@@ -15,6 +15,56 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  source-install-checks:
+    name: Source install (Node ${{ matrix.node }}, npm ${{ matrix.npm }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - node: 22
+            npm: bundled
+            build-tools: true
+          - node: 24
+            npm: bundled
+            build-tools: false
+          - node: 24
+            npm: 12.2.3
+            build-tools: false
+    container: node:${{ matrix.node }}-slim
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Verify clean starting environment
+        run: |
+          for tool in python python3 make gcc g++ ffmpeg ffprobe; do
+            if command -v "$tool" >/dev/null; then
+              echo "Unexpected preinstalled tool: $tool"
+              exit 1
+            fi
+          done
+
+      - name: Install documented npm 10 build tools
+        if: matrix.build-tools
+        run: |
+          apt-get update
+          apt-get install --yes --no-install-recommends python3 make g++
+
+      - name: Select additional source-install npm version
+        if: matrix.npm != 'bundled'
+        env:
+          SOURCE_NPM_VERSION: ${{ matrix.npm }}
+        run: npm install --global "npm@$SOURCE_NPM_VERSION" --no-audit --no-fund
+
+      - name: Clean production install and verify native dependencies
+        run: |
+          node --version
+          npm --version
+          npm ci --omit=dev --no-audit --no-fund
+          npm run test:source-install
+
   application-checks:
     name: Application checks
     runs-on: ubuntu-latest
@@ -87,7 +137,7 @@ jobs:
     name: Docker build
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    needs: application-checks
+    needs: [application-checks, source-install-checks]
 
     steps:
       - name: Check out repository
