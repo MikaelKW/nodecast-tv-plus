@@ -10,6 +10,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+const jwt = require('jsonwebtoken');
 const OTPAuth = require('otpauth');
 const {
     CLIENT_ID,
@@ -33,6 +34,10 @@ function totp(secret) {
 function assertSsoFailedRedirect(result) {
     assert.equal(result.response.status, 302);
     assert.equal(result.response.headers.get('location'), '/login.html?error=SSO+Failed');
+}
+
+function sessionClaims(jar) {
+    return jwt.decode(decodeURIComponent(jar.cookies.get(authCookie(jar))));
 }
 
 async function readLog(baseUrl, jar) {
@@ -95,6 +100,7 @@ async function run() {
             assert.equal(done.response.status, 302);
             assert.equal(done.response.headers.get('location'), '/');
             assert.ok(authCookie(jar), 'A successful sign-in sets the authentication cookie.');
+            assert.equal(sessionClaims(jar).signIn, 'sso', 'The session records that it came through SSO.');
             const me = await request(`${baseUrl}/api/auth/me`, { jar });
             assert.equal(me.response.status, 200);
             assert.equal(me.payload.role, 'viewer');
@@ -194,6 +200,7 @@ async function run() {
             });
             assert.equal(verified.response.status, 200);
             assert.ok(authCookie(jar), 'The second factor completes the sign-in.');
+            assert.equal(sessionClaims(jar).signIn, 'sso', 'The second factor keeps the SSO sign-in method.');
             const me = await request(`${baseUrl}/api/auth/me`, { jar });
             assert.equal(me.payload.username, 'admin');
 

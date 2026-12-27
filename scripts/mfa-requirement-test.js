@@ -240,7 +240,7 @@ const PROTECTED_ROUTES = [
 
 async function testRequirement(secrets) {
     const dataDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'nodecast-mfa-requirement-'));
-    const passwords = Object.fromEntries(['Admin', 'Viewer', 'PasskeyViewer', 'OtherAdmin']
+    const passwords = Object.fromEntries(['Admin', 'Viewer', 'PasskeyViewer', 'OtherAdmin', 'LinkedViewer']
         .map(name => [name, crypto.randomBytes(24).toString('base64url')]));
     const createdAt = '2025-01-01T00:00:00.000Z';
     const local = async (id, username, role) => ({
@@ -256,11 +256,19 @@ async function testRequirement(secrets) {
             await local(2, 'Viewer', 'viewer'),
             { id: 3, username: 'SsoViewer', passwordHash: null, role: 'viewer', oidcId: 'sso-subject-3', email: 'sso@example.test', createdAt },
             await local(4, 'PasskeyViewer', 'viewer'),
-            await local(5, 'OtherAdmin', 'admin')
+            await local(5, 'OtherAdmin', 'admin'),
+            // A local account that is also linked to SSO.
+            { ...await local(6, 'LinkedViewer', 'viewer'), oidcId: 'sso-subject-6', email: 'linked@example.test' }
         ],
-        nextId: 6
+        nextId: 7
     }, null, 2));
-    const ssoHeaders = { Authorization: `Bearer ${jwt.sign({ id: 3, username: 'SsoViewer', role: 'viewer', sid: crypto.randomBytes(18).toString('base64url'), authEpoch: 0 }, secrets.jwt, { expiresIn: '1h' })}` };
+    const bearer = claims => ({
+        Authorization: `Bearer ${jwt.sign({ sid: crypto.randomBytes(18).toString('base64url'), authEpoch: 0, ...claims }, secrets.jwt, { expiresIn: '1h' })}`
+    });
+    const ssoHeaders = bearer({ id: 3, username: 'SsoViewer', role: 'viewer' });
+    // A session of the linked account started through SSO, as the OIDC
+    // callback issues it.
+    const linkedSsoHeaders = bearer({ id: 6, username: 'LinkedViewer', role: 'viewer', signIn: 'sso' });
 
     let server;
     try {
@@ -328,6 +336,26 @@ async function testRequirement(secrets) {
         await assertAllowed(baseUrl, adminJar, '/api/settings');
         assert.equal(await enrollmentRequired(baseUrl, new CookieJar(), ssoHeaders), false, 'SSO accounts rely on their identity provider.');
         await assertAllowed(baseUrl, new CookieJar(), '/api/settings', { headers: ssoHeaders });
+
+        // The SSO exemption follows the sign-in: a password sign-in to an
+        // account linked to SSO must add a factor, a sign-in through SSO to
+        // the same account relies on the identity provider.
+        const linkedJar = await signIn(baseUrl, 'LinkedViewer', passwords.LinkedViewer);
+        assert.equal(await enrollmentRequired(baseUrl, linkedJar), true, 'A password sign-in is not exempt because the account is linked.');
+        await assertBlocked(baseUrl, linkedJar, '/api/settings');
+        assert.equal(await enrollmentRequired(baseUrl, new CookieJar(), linkedSsoHeaders), false, 'A sign-in through SSO is exempt.');
+        await assertAllowed(baseUrl, new CookieJar(), '/api/settings', { headers: linkedSsoHeaders });
+        assert.equal((await request(baseUrl, '/api/auth/2fa/status', { headers: linkedSsoHeaders })).payload.enrollmentRequired, false);
+        // A renewed SSO session keeps its sign-in method.
+        const renewedJar = new CookieJar();
+        const endOthers = await request(baseUrl, '/api/auth/sessions/end-others', {
+            method: 'POST', jar: renewedJar, headers: linkedSsoHeaders
+        });
+        assert.equal(endOthers.response.status, 200, JSON.stringify(endOthers.payload));
+        const renewedToken = [...renewedJar.cookies.values()].find(value => jwt.decode(decodeURIComponent(value)));
+        assert.equal(jwt.decode(decodeURIComponent(renewedToken)).signIn, 'sso');
+        assert.equal(await enrollmentRequired(baseUrl, renewedJar), false, 'The renewed SSO session stays exempt.');
+
         const newPassword = crypto.randomBytes(24).toString('base64url');
         const created = await request(baseUrl, '/api/auth/users', {
             method: 'POST',
@@ -459,6 +487,44 @@ async function testRequirement(secrets) {
             password: passwords.Admin, credentialType: 'recovery', credential: adminCodes[4]
         });
         assert.equal(again.response.status, 200, JSON.stringify(again.payload));
+
+        // The saved role decides who may change the requirement: a session
+        // that started as administrator is refused once the role is removed.
+        const otherAdminCodes = await enrollTotp(baseUrl, otherAdminJar, passwords.OtherAdmin);
+        assert.equal(await enrollmentRequired(baseUrl, otherAdminJar), false);
+        const setRole = role => request(baseUrl, '/api/auth/users/5', { method: 'PUT', jar: adminJar, body: { role } });
+        assert.equal((await setRole('viewer')).response.status, 200);
+        const demoted = await setRequirement(baseUrl, otherAdminJar, false, {
+            password: passwords.OtherAdmin, credentialType: 'recovery', credential: otherAdminCodes[0]
+        });
+        assert.equal(demoted.response.status, 403, JSON.stringify(demoted.payload));
+        assert.equal((await request(baseUrl, '/api/auth/2fa/requirement', { jar: otherAdminJar })).response.status, 403);
+        assert.equal((await readDatabase(dataDirectory)).settings.requireLocalMfa, true);
+        assert.equal((await setRole('admin')).response.status, 200);
+
+        // Recovery: an administrator who lost every factor and recovery code
+        // is reset by another administrator, signs in with the password,
+        // adds a new factor and can then turn the requirement off.
+        const resetAdmin = await request(baseUrl, '/api/auth/2fa/admin/5', {
+            method: 'DELETE',
+            jar: adminJar,
+            body: { password: passwords.Admin, credentialType: 'recovery', credential: adminCodes[6] }
+        });
+        assert.equal(resetAdmin.response.status, 200, JSON.stringify(resetAdmin.payload));
+        const recoveringJar = await signIn(baseUrl, 'OtherAdmin', passwords.OtherAdmin);
+        assert.equal(await enrollmentRequired(baseUrl, recoveringJar), true);
+        await assertBlocked(baseUrl, recoveringJar, '/api/auth/2fa/requirement');
+        const recoveredCodes = await enrollTotp(baseUrl, recoveringJar, passwords.OtherAdmin);
+        assert.equal(await enrollmentRequired(baseUrl, recoveringJar), false);
+        const recoveredOff = await setRequirement(baseUrl, recoveringJar, false, {
+            password: passwords.OtherAdmin, credentialType: 'recovery', credential: recoveredCodes[0]
+        });
+        assert.equal(recoveredOff.response.status, 200, JSON.stringify(recoveredOff.payload));
+        assert.equal((await readDatabase(dataDirectory)).settings.requireLocalMfa, false);
+        const recoveredOn = await setRequirement(baseUrl, recoveringJar, true, {
+            password: passwords.OtherAdmin, credentialType: 'recovery', credential: recoveredCodes[1]
+        });
+        assert.equal(recoveredOn.response.status, 200, JSON.stringify(recoveredOn.payload));
         await stopServer(server.child);
         server = null;
 
@@ -531,6 +597,17 @@ async function testAccessPolicy() {
         failNextRead();
         await assert.rejects(describe(), /Synthetic read failure/);
         assert.equal(await isEnrollmentRequired(localUser), true, 'The requirement applies again once the file can be read.');
+        assert.equal(await isEnrollmentRequired({ ...localUser, oidcId: 'linked' }), true, 'Linked accounts are covered for password sign-ins.');
+        assert.equal(await isEnrollmentRequired({ ...localUser, oidcId: 'linked' }, { signInMethod: 'sso' }), false);
+
+        // The administrator role is checked again inside the queued update.
+        const db = require('../server/db');
+        const actor = role => ({ id: 1, username: 'Actor', role, passwordHash: 'hash', authEpoch: 0 });
+        await fs.writeFile(path.join(dataDirectory, 'db.json'), JSON.stringify({ settings: { requireLocalMfa: true }, users: [actor('viewer')] }));
+        await assert.rejects(db.settings.setLocalMfaRequired(false, { actorId: 1, actorAuthEpoch: 0 }), { code: 'ADMIN_REQUIRED', statusCode: 403 });
+        assert.equal((await readDatabase(dataDirectory)).settings.requireLocalMfa, true);
+        await fs.writeFile(path.join(dataDirectory, 'db.json'), JSON.stringify({ settings: { requireLocalMfa: true }, users: [actor('admin')] }));
+        assert.deepEqual(await db.settings.setLocalMfaRequired(false, { actorId: 1, actorAuthEpoch: 0 }), { required: false });
     } finally {
         fs.readFile = originalReadFile;
         mfaOnboarding.canAddSecondFactor = originalCanAdd;

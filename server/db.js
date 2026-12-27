@@ -529,6 +529,9 @@ const settings = {
       }
       const actor = db.users.find(candidate => candidate.id === actorId);
       if (!actor) throw createSecurityStateChangedError();
+      // Checked again in the queued update: the role may have been removed
+      // while the administrator's credentials were being verified.
+      if (actor.role !== 'admin') throw createAdminRequiredError();
       requireVerifiedAuthEpoch(actor, actorAuthEpoch);
       if (enable) {
         if (!hasSecondFactor(actor)) {
@@ -757,7 +760,9 @@ function createSecondFactorRequiredError(factor) {
 function requireRemainingFactor(user, settings, remainsProtected, enforceable, factor) {
   if (!enforceable || remainsProtected) return;
   if (settings?.requireLocalMfa !== true) return;
-  if (!user.passwordHash || user.oidcId) return;
+  // Password sign-ins stay possible on accounts linked to SSO, so they keep
+  // their last factor too.
+  if (!user.passwordHash) return;
   throw createSecondFactorRequiredError(factor);
 }
 
@@ -769,6 +774,13 @@ function assertPasskeyRemovable(user, credentialId, settings, enforceable) {
   const remainsProtected = userPasskeys(user).some(passkey => passkey.id !== credentialId)
     || hasTotpFactor(user) || hasUpstreamTotp(user);
   requireRemainingFactor(user, settings, remainsProtected, enforceable, 'passkey');
+}
+
+function createAdminRequiredError() {
+  const error = new Error('Forbidden - Admin access required');
+  error.code = 'ADMIN_REQUIRED';
+  error.statusCode = 403;
+  return error;
 }
 
 function createRequirementError(message, code) {
@@ -1125,6 +1137,9 @@ const users = {
     return mutateUserSecurity(id, (user, db) => {
       const actor = db.users.find(candidate => candidate.id === actorId);
       if (!actor) throw createSecurityStateChangedError();
+      // Checked again in the queued update: the role may have been removed
+      // while the administrator's credentials were being verified.
+      if (actor.role !== 'admin') throw createAdminRequiredError();
       requireVerifiedAuthEpoch(actor, actorAuthEpoch);
       delete user.totp;
       delete user.totpPending;

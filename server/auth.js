@@ -109,15 +109,20 @@ function newSessionId() {
  * the account's current security epoch and a session ID, so the session ends
  * when the epoch advances or when that ID is signed out. Pass the session ID
  * to renew an existing session after a change made on the same device.
+ *
+ * `signInMethod` 'sso' marks a session that was started through single
+ * sign-on. Policies that only apply to password sign-ins, such as a required
+ * second factor, use it; other sessions carry no marker.
  */
-function generateToken(user, { sessionId = newSessionId() } = {}) {
+function generateToken(user, { sessionId = newSessionId(), signInMethod = null } = {}) {
     return jwt.sign(
         {
             id: user.id,
             username: user.username,
             role: user.role,
             sid: sessionId,
-            authEpoch: Number(user.authEpoch) || 0
+            authEpoch: Number(user.authEpoch) || 0,
+            ...(signInMethod === 'sso' ? { signIn: 'sso' } : {})
         },
         JWT_SECRET,
         { expiresIn: JWT_EXPIRY }
@@ -206,8 +211,12 @@ function configureJwtStrategy(getUserById, isSessionCurrent, { describeAccess = 
                 return done(null, false);
             }
 
-            req.authSession = { sid: payload.sid, authEpoch: payload.authEpoch };
-            const access = describeAccess ? await describeAccess(user) : {};
+            req.authSession = {
+                sid: payload.sid,
+                authEpoch: payload.authEpoch,
+                signInMethod: payload.signIn === 'sso' ? 'sso' : null
+            };
+            const access = describeAccess ? await describeAccess(user, req.authSession) : {};
             return done(null, {
                 ...access,
                 id: user.id,

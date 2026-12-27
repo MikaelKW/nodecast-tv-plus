@@ -185,7 +185,7 @@ router.post('/verify', limitSecurityRequests, async (req, res) => {
         if (typeof passwordKeys?.identityKey === 'string') passwordIdentityLimiter.reset(passwordKeys.identityKey);
         if (typeof passwordKeys?.ipKey === 'string') passwordIpLimiter.reset(passwordKeys.ipKey);
         await twoFactorAuth.clearChallenge(req);
-        const token = auth.generateToken(user);
+        const token = auth.generateToken(user, { signInMethod: challenge.firstFactor });
         auth.setAuthCookie(req, res, token);
         audit({ outcome: 'success', user });
         res.json({ user: db.users.toPublic(user) });
@@ -213,7 +213,7 @@ router.get('/status', limitSecurityRequests, auth.requireAuth, async (req, res) 
             accountType: user.passwordHash ? 'local' : 'sso',
             // Lets an open enrollment-only tab notice that the requirement
             // no longer applies, for example after it was turned off.
-            enrollmentRequired: await mfaRequirement.isEnrollmentRequired(user)
+            enrollmentRequired: await mfaRequirement.isEnrollmentRequired(user, req.authSession)
         });
     } catch {
         res.status(500).json({ error: 'Could not load two-factor status.' });
@@ -351,6 +351,8 @@ router.delete('/admin/:id', limitSecurityRequests, auth.requireAuth, auth.requir
 
         const admin = await db.users.getById(req.user.id);
         if (!admin) return res.status(404).json({ error: 'User not found' });
+        // The saved role decides, not the role the session started with.
+        if (admin.role !== 'admin') return res.status(403).json({ error: 'Forbidden - Admin access required' });
         const verifiedAuthEpoch = db.userSecurity.authEpoch(admin);
         if (!await verifyPasswordReauthentication(req, res, admin)) return;
         if (!await verifyExistingFactor(req, res, admin)) return;
@@ -391,6 +393,8 @@ router.put('/requirement', limitSecurityRequests, auth.requireAuth, auth.require
         }
         const admin = await db.users.getById(req.user.id);
         if (!admin) return res.status(404).json({ error: 'User not found' });
+        // The saved role decides, not the role the session started with.
+        if (admin.role !== 'admin') return res.status(403).json({ error: 'Forbidden - Admin access required' });
         if (!admin.passwordHash) {
             return res.status(400).json({ error: 'Only local administrator accounts can change this setting.' });
         }

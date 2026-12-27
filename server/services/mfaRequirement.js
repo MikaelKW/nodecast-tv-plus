@@ -22,8 +22,12 @@ const ENROLLMENT_ROUTES = Object.freeze([
     ['POST', '/api/auth/passkeys/registration/verify']
 ]);
 
+/**
+ * The requirement covers password sign-ins, so it applies to every account
+ * with a password, including local accounts linked to SSO.
+ */
 function isLocalAccount(user) {
-    return Boolean(user?.passwordHash && !user.oidcId);
+    return Boolean(user?.passwordHash);
 }
 
 /**
@@ -52,9 +56,12 @@ async function isEnforced() {
 
 /**
  * A local account without a passkey or authenticator app must add one before
- * it can use the application. SSO accounts rely on their identity provider.
+ * it can use the application. The exemption for SSO follows the sign-in, not
+ * the account: a session started through SSO relies on the identity
+ * provider, while a password sign-in to the same linked account does not.
  */
-async function isEnrollmentRequired(user) {
+async function isEnrollmentRequired(user, session = null) {
+    if (session?.signInMethod === 'sso') return false;
     if (!isLocalAccount(user) || twoFactorAuth.hasSecondFactor(user)) return false;
     return isEnforced();
 }

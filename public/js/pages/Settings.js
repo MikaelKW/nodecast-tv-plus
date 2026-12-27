@@ -970,7 +970,7 @@ class SettingsPage {
             : '';
         const heading = required ? 'Require two-factor authentication' : 'Stop requiring two-factor authentication';
         const explanation = required
-            ? 'Local accounts without a passkey or authenticator app, including existing ones, must add one before they can use NodeCast TV Plus. They can still sign out. SSO accounts are not affected.'
+            ? 'Local accounts without a passkey or authenticator app, including existing ones, must add one before they can use NodeCast TV Plus. They can still sign out. Sign-ins through SSO follow the identity provider; password sign-ins to accounts linked to SSO are included.'
             : 'Local accounts can skip two-factor authentication again and remove their last second factor. Existing passkeys and authenticator apps stay in place.';
         const submitLabel = required ? 'Require 2FA' : 'Stop requiring 2FA';
 

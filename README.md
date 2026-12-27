@@ -542,9 +542,15 @@ When it is on:
 - Local accounts without a passkey or authenticator app, including existing accounts, see the MFA prompt without **Skip** after signing in and can only open **Account security** until they add one. The server refuses other requests from these accounts with the error code `MFA_ENROLLMENT_REQUIRED`; signing out keeps working.
 - Accounts cannot remove their last passkey or authenticator app.
 - After an administrator resets an account's second factors, that account has to add a new one at its next sign-in.
-- SSO accounts are not affected and keep following the identity provider's policy.
+- Sign-ins through SSO are not affected and keep following the identity provider's policy. The exemption follows the sign-in, not the account: a password sign-in to a local account that is also linked to SSO is covered, and such an account keeps its last passkey or authenticator app.
+- Only an account that is still an administrator when the change is saved can change the setting; removing the role ends that right for sessions that are already signed in.
 
 To prevent lockouts, the setting can only be turned on when at least one method is available (`TOTP_ENCRYPTION_KEY` is set, or passkeys are available through `APP_ORIGIN`), and only by an administrator who already has a passkey or authenticator app. If the server later starts without any available method, the saved setting is kept but not enforced until a method is available again. Resetting the general settings does not change it.
+
+An administrator who loses access can recover it:
+
+- With a recovery code: sign in with the password and the recovery code, then replace the authenticator app under **Account security**, or turn the requirement off with the password and another recovery code.
+- Without any factor or recovery code: another administrator resets the account's second factors under **Settings > Users**. At the next sign-in the account adds a new passkey or authenticator app and can then use the application, including turning the requirement off.
 
 Changes to this setting are not yet recorded in the sign-in activity log.
 

@@ -87,17 +87,17 @@ auth.configureJwtStrategy(
     async (id) => await db.users.getById(id),
     (user, session) => db.userSecurity.isSessionCurrent(user, session),
     {
-        describeAccess: async user => ({
-            mfaEnrollmentRequired: await mfaRequirement.isEnrollmentRequired(user)
+        describeAccess: async (user, session) => ({
+            mfaEnrollmentRequired: await mfaRequirement.isEnrollmentRequired(user, session)
         })
     }
 );
 auth.setAccessPolicy(mfaRequirement.accessPolicy);
 
-async function ownAccount(user) {
+async function ownAccount(user, session) {
     return {
         ...mfaOnboarding.toOwnAccount(user),
-        mfaEnrollmentRequired: await mfaRequirement.isEnrollmentRequired(user)
+        mfaEnrollmentRequired: await mfaRequirement.isEnrollmentRequired(user, session)
     };
 }
 
@@ -223,8 +223,9 @@ router.get('/oidc/callback',
                 return res.redirect(withBasePath('/login.html', requestBasePath(req)));
             }
 
-            // Successful authentication
-            const token = auth.generateToken(req.user);
+            // Successful authentication. The session remembers that it came
+            // through SSO, which the identity provider's policy covers.
+            const token = auth.generateToken(req.user, { signInMethod: 'sso' });
             auth.setAuthCookie(req, res, token);
             authAudit.recordRequest(req, {
                 event: 'sign_in', outcome: 'success', method: 'sso', user: req.user
@@ -491,7 +492,7 @@ router.get('/session', limitSessionStatus, (req, res, next) => {
             // Preserve migration from legacy browser-stored bearer tokens.
             const bearerToken = bearerTokenFromHeader(req.get('authorization'));
             if (bearerToken) auth.setAuthCookie(req, res, bearerToken);
-            return res.json({ authenticated: true, user: await ownAccount(user) });
+            return res.json({ authenticated: true, user: await ownAccount(user, req.authSession) });
         } catch (error) {
             return next(error);
         }
@@ -516,7 +517,7 @@ router.get('/me', auth.requireAuth, async (req, res) => {
             auth.setAuthCookie(req, res, bearerToken);
         }
 
-        res.json(await ownAccount(user));
+        res.json(await ownAccount(user, req.authSession));
     } catch (err) {
         console.error('Error in /me:', err);
         res.status(500).json({ error: 'Server error' });
