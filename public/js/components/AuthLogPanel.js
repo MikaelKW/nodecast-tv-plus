@@ -53,7 +53,12 @@ class AuthLogPanel {
         this.generation = 0;
         this.retentionGeneration = 0;
         this.exportGeneration = 0;
-        this.appliedFilters = null;
+        // Filters of the list that actually loaded. The export uses these, so
+        // it never downloads a selection that was not shown on screen.
+        this.loadedFilters = null;
+        this.loading = false;
+        this.exporting = false;
+        this.updateExportButton();
 
         this.form?.addEventListener('submit', event => {
             event.preventDefault();
@@ -96,7 +101,18 @@ class AuthLogPanel {
         this.generation += 1;
         this.retentionGeneration += 1;
         this.exportGeneration += 1;
-        if (this.exportButton) this.exportButton.disabled = false;
+        this.loading = false;
+        this.exporting = false;
+        this.updateExportButton();
+    }
+
+    /**
+     * Export is available only once a list has loaded, and not while a newer
+     * list is loading, after a failed load, or while an export is running.
+     */
+    updateExportButton() {
+        if (!this.exportButton) return;
+        this.exportButton.disabled = !this.visible || this.loading || this.exporting || !this.loadedFilters;
     }
 
     goTo(page) {
@@ -136,13 +152,22 @@ class AuthLogPanel {
         const generation = ++this.generation;
         this.setStatus('Loading sign-in activity…');
         const filters = this.filters();
-        this.appliedFilters = filters;
+        this.loading = true;
+        this.updateExportButton();
         try {
             const result = await this.api.authLog.list(filters);
+            // An older request that finishes late must not replace the
+            // filters of a newer one.
             if (!this.visible || generation !== this.generation) return;
+            this.loadedFilters = filters;
+            this.loading = false;
+            this.updateExportButton();
             this.render(result);
         } catch (error) {
             if (!this.visible || generation !== this.generation) return;
+            this.loadedFilters = null;
+            this.loading = false;
+            this.updateExportButton();
             this.rows?.replaceChildren();
             this.setStatus(`The sign-in log could not be loaded: ${error.message}`);
             this.updatePagination({ total: 0, page: 1, pages: 1, pageSize: this.pageSize });
@@ -351,7 +376,8 @@ class AuthLogPanel {
 
     /** Filters of the list on screen, without paging, for the export. */
     exportFilters() {
-        const { page, pageSize, ...filters } = this.appliedFilters || this.filters();
+        if (!this.loadedFilters) return null;
+        const { page, pageSize, ...filters } = this.loadedFilters;
         return filters;
     }
 
@@ -364,12 +390,14 @@ class AuthLogPanel {
     }
 
     async exportEntries() {
-        if (!this.visible || this.exportButton?.disabled) return;
+        const filters = this.exportFilters();
+        if (!this.visible || this.loading || this.exporting || !filters) return;
         const generation = ++this.exportGeneration;
-        if (this.exportButton) this.exportButton.disabled = true;
+        this.exporting = true;
+        this.updateExportButton();
         if (this.exportStatus) this.exportStatus.textContent = 'Preparing export…';
         try {
-            const { text } = await this.api.authLog.export(this.exportFilters()) || {};
+            const { text } = await this.api.authLog.export(filters) || {};
             if (!this.visible || generation !== this.exportGeneration) return;
             let result = null;
             try { result = JSON.parse(text); } catch {}
@@ -393,7 +421,10 @@ class AuthLogPanel {
             if (!this.visible || generation !== this.exportGeneration) return;
             if (this.exportStatus) this.exportStatus.textContent = `The export failed: ${error.message}`;
         } finally {
-            if (this.visible && generation === this.exportGeneration && this.exportButton) this.exportButton.disabled = false;
+            if (this.visible && generation === this.exportGeneration) {
+                this.exporting = false;
+                this.updateExportButton();
+            }
         }
     }
 

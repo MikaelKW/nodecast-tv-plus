@@ -34,7 +34,7 @@ function entry(overrides) {
     };
 }
 
-async function openPanel(page) {
+async function openPanel(page, { holdLists = false } = {}) {
     await page.route('**/auth-log-harness', route => route.fulfill({
         contentType: 'text/html',
         body: `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>${logsTab}</body></html>`
@@ -42,8 +42,12 @@ async function openPanel(page) {
     await page.goto('/auth-log-harness');
     await page.addStyleTag({ path: path.join(__dirname, '../../public/css/main.css') });
     await page.addScriptTag({ path: path.join(__dirname, '../../public/js/components/AuthLogPanel.js') });
-    await page.evaluate(({ first, second }) => {
+    await page.evaluate(({ first, second, holdLists }) => {
         window.requests = [];
+        // With holdLists, every list request waits until the test settles it
+        // through window.pendingLists, to simulate slow and failed loads.
+        window.holdLists = holdLists;
+        window.pendingLists = [];
         window.savedSettings = [];
         const all = [first, second];
         window.exports = [];
@@ -61,6 +65,10 @@ async function openPanel(page) {
                 },
                 list: async filters => {
                     window.requests.push(filters);
+                    if (window.holdLists) {
+                        await new Promise((resolve, reject) => window.pendingLists.push({ resolve, reject }));
+                    }
+                    if (window.listError) throw new Error(window.listError);
                     const matching = filters.ip ? all.filter(item => item.ip.startsWith(filters.ip)) : all;
                     const pageSize = 1;
                     const start = (filters.page - 1) * pageSize;
@@ -84,6 +92,7 @@ async function openPanel(page) {
         window.panel = new window.AuthLogPanel({ api: window.API });
         window.panel.show();
     }, {
+        holdLists,
         first: entry({}),
         second: entry({
             id: 2,
@@ -383,4 +392,88 @@ test('the export controls fit narrow screens', async ({ page }) => {
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
         expect(overflow).toBeLessThanOrEqual(1);
     }
+});
+
+async function settleList(page, index, error = '') {
+    await expect.poll(() => page.evaluate(() => window.pendingLists.length)).toBeGreaterThan(index);
+    await page.evaluate(({ index, error }) => {
+        const pending = window.pendingLists[index];
+        if (error) pending.reject(new Error(error));
+        else pending.resolve();
+    }, { index, error });
+}
+
+async function applyIpFilter(page, ip) {
+    await page.locator('#auth-log-ip').fill(ip);
+    await page.locator('#auth-log-filters').getByRole('button', { name: 'Apply' }).click();
+}
+
+test('export follows the list that loaded, not a slow reload', async ({ page }) => {
+    await openPanel(page, { holdLists: true });
+    const exportButton = page.locator('#auth-log-export');
+    await expect(exportButton, 'Export waits for the first list.').toBeDisabled();
+    await settleList(page, 0);
+    await expect(page.locator('#auth-log-page')).toHaveText('1–1 of 2');
+    await expect(exportButton).toBeEnabled();
+
+    // A slow reload keeps the previous results on screen, so export stays
+    // disabled and cannot download the new selection early.
+    await applyIpFilter(page, '203.0.113.7');
+    await expect(page.locator('#auth-log-status')).toHaveText('Loading sign-in activity…');
+    await expect(exportButton).toBeDisabled();
+    await page.evaluate(() => window.panel.exportEntries());
+    expect(await page.evaluate(() => window.exports), 'Nothing is exported while the list reloads.').toEqual([]);
+
+    await settleList(page, 1);
+    await expect(page.locator('#auth-log-page')).toHaveText('1–1 of 1');
+    await expect(exportButton).toBeEnabled();
+    const download = page.waitForEvent('download');
+    await exportButton.click();
+    await download;
+    expect((await page.evaluate(() => window.exports.at(-1))).ip).toBe('203.0.113.7');
+
+    // An older request that finishes after a newer one does not replace the
+    // filters of the newer list.
+    await applyIpFilter(page, '192.168');
+    await applyIpFilter(page, '');
+    await settleList(page, 3);
+    await expect(page.locator('#auth-log-page')).toHaveText('1–1 of 2');
+    await settleList(page, 2);
+    await expect(exportButton).toBeEnabled();
+    const latest = page.waitForEvent('download');
+    await exportButton.click();
+    await latest;
+    expect((await page.evaluate(() => window.exports.at(-1))).ip).toBe('');
+});
+
+test('export stays disabled after a failed load', async ({ page }) => {
+    await openPanel(page, { holdLists: true });
+    const exportButton = page.locator('#auth-log-export');
+    await settleList(page, 0, 'Server unavailable');
+    await expect(page.locator('#auth-log-status')).toHaveText('The sign-in log could not be loaded: Server unavailable');
+    await expect(exportButton, 'A failed first load leaves nothing to export.').toBeDisabled();
+
+    await page.locator('#auth-log-refresh').click();
+    await settleList(page, 1);
+    await expect(exportButton).toBeEnabled();
+
+    // A failed reload clears the list, so the earlier filters are not
+    // exportable either.
+    await applyIpFilter(page, '203.0.113.7');
+    await settleList(page, 2, 'Server unavailable');
+    await expect(page.locator('#auth-log-status')).toHaveText('The sign-in log could not be loaded: Server unavailable');
+    await expect(page.locator('#auth-log-rows .auth-log-row')).toHaveCount(0);
+    await expect(exportButton).toBeDisabled();
+    await page.evaluate(() => window.panel.exportEntries());
+    expect(await page.evaluate(() => window.exports), 'Nothing is exported after a failed load.').toEqual([]);
+
+    // Once the same filters load, they are the ones exported.
+    await page.locator('#auth-log-refresh').click();
+    await settleList(page, 3);
+    await expect(page.locator('#auth-log-page')).toHaveText('1–1 of 1');
+    await expect(exportButton).toBeEnabled();
+    const download = page.waitForEvent('download');
+    await exportButton.click();
+    await download;
+    expect((await page.evaluate(() => window.exports.at(-1))).ip).toBe('203.0.113.7');
 });
