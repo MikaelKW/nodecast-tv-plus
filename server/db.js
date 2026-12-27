@@ -731,6 +731,9 @@ function mutateUserSecurity(id, mutator) {
     const outcome = await mutator(user, db);
     if (outcome?.changed !== false) {
       user.updatedAt = new Date().toISOString();
+      // Adding any second factor completes MFA onboarding, so removing that
+      // factor later does not bring the prompt back.
+      if (hasSecondFactor(user)) delete user.mfaOnboardingPending;
     }
     return outcome;
   });
@@ -756,6 +759,9 @@ function insertUser(db, userData) {
     lastLiveChannel: normalizeLastLiveChannel(userData.lastLiveChannel),
     createdAt: new Date().toISOString()
   };
+  // Only accounts created with this marker are offered MFA onboarding.
+  // Accounts stored before the marker existed are treated as handled.
+  if (userData.mfaOnboardingPending === true) newUser.mfaOnboardingPending = true;
 
   db.users.push(newUser);
   return toPublicUser(newUser);
@@ -999,6 +1005,14 @@ const users = {
       // The previous codes are revoked, so steps that one of them authorized
       // must not complete.
       advanceAuthEpoch(user);
+      return { result: true };
+    });
+  },
+
+  async completeMfaOnboarding(id) {
+    return mutateUserSecurity(id, user => {
+      if (!user.mfaOnboardingPending) return { changed: false, result: false };
+      delete user.mfaOnboardingPending;
       return { result: true };
     });
   },
