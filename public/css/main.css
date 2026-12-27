@@ -6617,3 +6617,688 @@ body.mfa-onboarding-active .mobile-menu-toggle {
     max-width: 70px;
   }
 }
+
+/* =====================================================
+   Movie and Series details (information before playback)
+   ===================================================== */
+:root {
+  --vod-gutter: clamp(16px, 4vw, 96px);
+  --vod-title-size: clamp(1.75rem, 1.1rem + 2.8vw, 4.25rem);
+  --vod-hero-min-height: clamp(420px, calc(100vh - var(--navbar-height) - 120px), 1200px);
+  --vod-hero-scrim-strong: rgba(10, 10, 15, 0.92);
+  --vod-hero-scrim-soft: rgba(10, 10, 15, 0);
+  --vod-hero-text: #f5f5f8;
+  --vod-hero-text-dim: rgba(245, 245, 248, 0.78);
+}
+
+@supports (height: 100dvh) {
+  :root {
+    --vod-hero-min-height: clamp(420px, calc(100dvh - var(--navbar-height) - 120px), 1200px);
+  }
+}
+
+.movie-details,
+.series-details.vod-details {
+  flex: 1;
+  position: relative;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  box-sizing: border-box;
+  background: var(--color-bg-primary);
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 0 0 calc(var(--space-xl) + var(--safe-area-inset-bottom));
+}
+
+.series-details.vod-details {
+  height: 100%;
+}
+
+.movie-card:focus-visible,
+.series-card:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+  transform: translateY(-4px);
+}
+
+.movie-card:focus-visible .movie-play-overlay,
+.series-card:focus-visible .series-play-overlay {
+  opacity: 1;
+}
+
+/* Back button floats over the hero artwork */
+.vod-details > .vod-back-btn {
+  position: absolute;
+  top: clamp(12px, 1.6vw, 28px);
+  left: var(--vod-gutter);
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: var(--radius-full);
+  background: rgba(10, 10, 15, 0.55);
+  color: var(--vod-hero-text);
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+
+.vod-details > .vod-back-btn:hover {
+  background: rgba(10, 10, 15, 0.8);
+  border-color: var(--color-accent);
+}
+
+.vod-back-btn:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.vod-back-btn .vod-btn-icon .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.vod-details-container {
+  margin: 0;
+}
+
+/* Hero */
+.vod-hero {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: flex-end;
+  min-height: var(--vod-hero-min-height);
+  overflow: hidden;
+  color: var(--vod-hero-text);
+  background: #0a0a0f;
+}
+
+.vod-hero-media {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+
+.vod-hero-backdrop {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 20%;
+}
+
+.vod-hero-backdrop.is-poster-art {
+  filter: blur(28px) saturate(1.2);
+  transform: scale(1.15);
+  opacity: 0.7;
+}
+
+.vod-hero-scrim {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(90deg, var(--vod-hero-scrim-strong) 0%, rgba(10, 10, 15, 0.7) 35%, var(--vod-hero-scrim-soft) 75%),
+    linear-gradient(0deg, rgba(10, 10, 15, 0.92) 0%, rgba(10, 10, 15, 0.55) 30%, var(--vod-hero-scrim-soft) 60%);
+}
+
+.vod-hero-inner {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: clamp(16px, 2.5vw, 48px);
+  width: 100%;
+  box-sizing: border-box;
+  padding: clamp(72px, 9vw, 160px) var(--vod-gutter) clamp(24px, 4vw, 64px);
+}
+
+.vod-details-poster {
+  flex: 0 0 auto;
+  width: clamp(150px, 15vw, 320px);
+  aspect-ratio: 2 / 3;
+  height: auto;
+  object-fit: cover;
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.06);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+}
+
+.vod-hero.has-backdrop .vod-details-poster {
+  display: none;
+}
+
+@media (min-width: 1200px) {
+  .vod-hero.has-backdrop .vod-details-poster {
+    display: block;
+  }
+}
+
+.vod-hero-info {
+  flex: 1;
+  min-width: 0;
+  max-width: clamp(20rem, 52vw, 56rem);
+  display: flex;
+  flex-direction: column;
+  gap: clamp(8px, 0.8vw, 14px);
+}
+
+.vod-details-title {
+  margin: 0;
+  font-family: 'Outfit', var(--font-family, sans-serif);
+  font-size: var(--vod-title-size);
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: -0.01em;
+  color: var(--vod-hero-text);
+  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.45);
+  overflow-wrap: anywhere;
+}
+
+.vod-details-title:focus {
+  outline: none;
+}
+
+.vod-details-title:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 4px;
+}
+
+.vod-details-original {
+  margin: 0;
+  color: var(--vod-hero-text-dim);
+  font-size: 0.9rem;
+}
+
+.vod-details-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--vod-hero-text-dim);
+  font-size: clamp(0.85rem, 0.78rem + 0.3vw, 1.05rem);
+}
+
+.vod-fact {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.vod-fact-genre {
+  display: inline;
+}
+
+.vod-fact + .vod-fact::before {
+  content: "";
+  display: inline-block;
+  vertical-align: middle;
+  width: 4px;
+  height: 4px;
+  margin: 0 10px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.6;
+}
+
+.vod-rating-badge > span:last-child {
+  font-weight: 600;
+  color: var(--vod-hero-text);
+}
+
+.vod-fact-icon,
+.vod-rating-badge .vod-btn-icon {
+  display: inline-flex;
+  color: var(--color-warning);
+}
+
+.vod-rating-badge .vod-btn-icon .icon {
+  width: 1em;
+  height: 1em;
+}
+
+.vod-details-plot {
+  margin: 0;
+  max-width: 68ch;
+  color: var(--vod-hero-text-dim);
+  font-size: clamp(0.92rem, 0.85rem + 0.3vw, 1.12rem);
+  line-height: 1.6;
+}
+
+.vod-details-plot.is-clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.vod-details-plot:empty {
+  display: none;
+}
+
+.vod-plot-more {
+  align-self: flex-start;
+  margin-top: -4px;
+  padding: 2px 0;
+  border: none;
+  background: none;
+  color: var(--vod-hero-text);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.vod-plot-more:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.vod-details-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: clamp(8px, 0.8vw, 12px);
+  margin: clamp(4px, 0.6vw, 10px) 0;
+}
+
+.vod-play-btn {
+  min-height: clamp(44px, 3.4vw, 56px);
+  padding: 0 clamp(20px, 2vw, 32px);
+  border-radius: var(--radius-full);
+  font-size: clamp(0.95rem, 0.88rem + 0.3vw, 1.15rem);
+  font-weight: 600;
+  box-shadow: 0 8px 24px rgba(var(--color-accent-rgb), 0.35);
+}
+
+.vod-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: clamp(44px, 3.4vw, 56px);
+  min-height: clamp(44px, 3.4vw, 56px);
+  padding: 0 14px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: var(--radius-full);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--vod-hero-text);
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+
+.vod-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.4);
+}
+
+.vod-details-actions .btn:focus-visible,
+.vod-icon-btn:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 3px;
+}
+
+.vod-favorite-btn {
+  padding: 0;
+}
+
+.vod-favorite-btn .vod-icon-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
+
+.vod-btn-icon {
+  display: inline-flex;
+}
+
+.vod-btn-icon .icon {
+  width: 20px;
+  height: 20px;
+}
+
+.vod-favorite-btn.active .vod-btn-icon {
+  color: var(--color-error);
+}
+
+.vod-details-credits {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  max-width: 68ch;
+  font-size: 0.875rem;
+}
+
+.vod-credit {
+  display: grid;
+  grid-template-columns: 5.5rem 1fr;
+  gap: var(--space-sm);
+}
+
+.vod-credit dt {
+  color: rgba(245, 245, 248, 0.55);
+}
+
+.vod-credit dd {
+  margin: 0;
+  color: var(--vod-hero-text-dim);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.vod-details-status {
+  margin: 0;
+  color: var(--vod-hero-text-dim);
+}
+
+/* Content below the hero */
+.vod-details-below {
+  padding: 0 var(--vod-gutter);
+}
+
+.vod-details-below:empty {
+  display: none;
+}
+
+.vod-section-title {
+  margin: 0 0 var(--space-md);
+  font-family: 'Outfit', sans-serif;
+  font-size: clamp(1.1rem, 0.95rem + 0.6vw, 1.6rem);
+  color: var(--color-text-bright);
+}
+
+/* Seasons and episodes */
+.vod-seasons {
+  margin-top: var(--space-lg);
+}
+
+.season-tabs {
+  display: flex;
+  gap: var(--space-sm);
+  overflow-x: auto;
+  padding: 4px 2px var(--space-sm);
+  margin-bottom: var(--space-md);
+  scrollbar-width: thin;
+}
+
+.season-tab {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-height: 40px;
+  padding: 0 var(--space-md);
+  border: 1px solid var(--color-soft-border);
+  border-radius: var(--radius-full);
+  background: var(--color-soft-bg);
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.season-tab:hover {
+  color: var(--color-text-primary);
+  border-color: var(--color-border-light);
+}
+
+.season-tab[aria-selected="true"] {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: #fff;
+}
+
+.season-tab:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.season-count {
+  min-width: 1.6em;
+  padding: 0 6px;
+  border-radius: var(--radius-full);
+  background: rgba(0, 0, 0, 0.2);
+  font-size: 0.75rem;
+  text-align: center;
+}
+
+.vod-seasons .season-group {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, clamp(220px, 20vw, 340px)), 1fr));
+  gap: clamp(12px, 1.4vw, 24px);
+  background: none;
+  border-radius: 0;
+  overflow: visible;
+}
+
+.vod-seasons .season-group[hidden] {
+  display: none;
+}
+
+button.episode-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 1px solid var(--color-soft-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow: hidden;
+  cursor: pointer;
+  transition: transform var(--transition-fast), border-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+button.episode-card:last-child {
+  border-bottom: 1px solid var(--color-soft-border);
+}
+
+button.episode-card:hover {
+  transform: translateY(-3px);
+  border-color: var(--color-accent-dim);
+  box-shadow: var(--shadow-md);
+  background: var(--color-surface);
+}
+
+button.episode-card:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.episode-thumb {
+  position: relative;
+  display: block;
+  aspect-ratio: 16 / 9;
+  background: linear-gradient(135deg, var(--color-bg-tertiary), var(--color-bg-active));
+  overflow: hidden;
+}
+
+.episode-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.episode-thumb-play {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.35);
+  opacity: 0;
+  transition: opacity var(--transition-fast);
+}
+
+.episode-thumb-play .icon {
+  width: 44px;
+  height: 44px;
+  filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.6));
+}
+
+button.episode-card:hover .episode-thumb-play,
+button.episode-card:focus-visible .episode-thumb-play {
+  opacity: 1;
+}
+
+.episode-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: var(--space-sm) var(--space-md) var(--space-md);
+  min-width: 0;
+}
+
+.episode-head {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.episode-card .episode-number {
+  width: auto;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--color-accent);
+}
+
+.episode-card .episode-duration {
+  font-size: 0.8rem;
+  color: var(--color-text-muted);
+}
+
+.episode-card .episode-title {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.episode-plot {
+  color: var(--color-text-secondary);
+  font-size: 0.85rem;
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* Phones and small tablets: artwork on top, text below */
+@media (max-width: 700px) {
+  .vod-hero {
+    display: block;
+    min-height: 0;
+    background: var(--color-bg-primary);
+  }
+
+  .vod-hero-media {
+    position: relative;
+    inset: auto;
+    z-index: 0;
+    height: clamp(190px, 56vw, 400px);
+  }
+
+  .vod-hero.no-backdrop .vod-hero-media {
+    height: clamp(120px, 30vw, 200px);
+  }
+
+  .vod-hero-scrim {
+    background: linear-gradient(0deg, var(--color-bg-primary) 0%, rgba(10, 10, 15, 0.2) 55%, rgba(10, 10, 15, 0.35) 100%);
+  }
+
+  .vod-hero-inner {
+    margin-top: clamp(-90px, -14vw, -40px);
+    padding: 0 var(--vod-gutter) var(--space-md);
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .vod-hero.no-backdrop .vod-details-poster {
+    width: clamp(110px, 32vw, 160px);
+  }
+
+  .vod-hero-info {
+    max-width: none;
+    width: 100%;
+  }
+
+  .vod-details-title,
+  .vod-details-original,
+  .vod-details-plot,
+  .vod-details-status,
+  .vod-plot-more {
+    color: var(--color-text-primary);
+    text-shadow: none;
+  }
+
+  .vod-details-facts,
+  .vod-details-plot,
+  .vod-credit dd {
+    color: var(--color-text-secondary);
+  }
+
+  .vod-credit dt {
+    color: var(--color-text-muted);
+  }
+
+  .vod-rating-badge > span:last-child {
+    color: var(--color-text-primary);
+  }
+
+  .vod-icon-btn {
+    border-color: var(--color-border-light);
+    background: var(--color-soft-bg);
+    color: var(--color-text-primary);
+  }
+
+  .vod-play-btn {
+    flex: 1 1 100%;
+    justify-content: center;
+  }
+
+  .vod-credit {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+}
+
+@media (hover: none) {
+  .vod-hero-info {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+}

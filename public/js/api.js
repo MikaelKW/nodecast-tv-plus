@@ -164,6 +164,8 @@ const API = {
                 const query = params.length ? `?${params.join('&')}` : '';
                 return API.request('GET', `/proxy/xtream/${sourceId}/series${query}`);
             },
+            vodInfo: (sourceId, vodId) =>
+                API.request('GET', `/proxy/xtream/${sourceId}/vod_info?vod_id=${encodeURIComponent(vodId)}`),
             seriesInfo: (sourceId, seriesId) =>
                 API.request('GET', `/proxy/xtream/${sourceId}/series_info?series_id=${seriesId}`),
             shortEpg: (sourceId, streamId) => API.request('GET', `/proxy/xtream/${sourceId}/short_epg?stream_id=${streamId}`),
