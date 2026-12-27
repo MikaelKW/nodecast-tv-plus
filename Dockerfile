@@ -30,10 +30,11 @@ WORKDIR /app
 
 COPY package*.json ./
 
-# SQLite ships its native binding without an install script. The image supplies
-# its own media tools, so their npm installer scripts are not needed. This
-# policy only changes the manifest copy in this build stage.
-RUN npm pkg set --json 'allowScripts={"ffmpeg-static":false,"@ffprobe-installer/linux-x64":false,"@ffprobe-installer/linux-arm64":false}' \
+# SQLite ships its native binding, but binding.gyp makes npm infer an unnecessary
+# rebuild. Both source and image installs skip it explicitly. Only the image
+# skips the media installers: it supplies its own FFmpeg and FFprobe instead.
+# This override changes the manifest copy in this build stage only.
+RUN npm pkg set --json 'allowScripts={"better-sqlite3":false,"ffmpeg-static":false,"@ffprobe-installer/linux-x64":false,"@ffprobe-installer/linux-arm64":false}' \
     && npm ci --omit=dev --strict-allow-scripts \
     && node -e 'if (require("node:fs").existsSync(require("ffmpeg-static"))) throw new Error("Unexpected ffmpeg-static download in the dependency builder")'
 

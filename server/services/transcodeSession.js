@@ -586,13 +586,22 @@ class TranscodeSession extends EventEmitter {
         const useUpscale = this.options.upscaleEnabled;
         const upscaleMethod = this.options.upscaleMethod || 'hardware';
         const sourceHeight = Number(this.options.videoHeight);
-        const effectiveHeight = !useUpscale && Number.isInteger(sourceHeight) && sourceHeight > 0
-            ? Math.min(height, sourceHeight)
-            : height;
+        const knownSourceHeight = Number.isInteger(sourceHeight) && sourceHeight > 0;
+        // Max Resolution is a limit, not a target. When the source height is
+        // unknown, let FFmpeg cap at the decoded height so a lower-resolution
+        // source is never scaled up without an extra provider probe.
+        let effectiveHeight = height;
+        if (!useUpscale) {
+            effectiveHeight = knownSourceHeight
+                ? Math.min(height, sourceHeight)
+                : `min(ih\\,${height})`;
+        }
 
         // Log upscaling status
         if (useUpscale) {
             console.log(`[TranscodeSession ${this.id}] Upscaling: ${upscaleMethod} method to ${effectiveHeight}p`);
+        } else if (!knownSourceHeight) {
+            console.log(`[TranscodeSession ${this.id}] Source height unknown; capping at ${height}p without upscaling`);
         } else if (effectiveHeight < height) {
             console.log(`[TranscodeSession ${this.id}] Source ${sourceHeight}p is below the ${height}p cap; preserving its resolution`);
         }
