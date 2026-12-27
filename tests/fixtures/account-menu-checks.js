@@ -15,6 +15,14 @@ async function openAccountMenu(page) {
     await expect(popover).toBeVisible();
 }
 
+// Dispatch the event a back/forward cache restore fires and wait for the
+// session check it starts.
+async function restoreFromBackForwardCache(page) {
+    const sessionChecked = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/api/auth/session'));
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+    await sessionChecked;
+}
+
 async function signIn(page, appURL, username, password) {
     await page.goto(`${appURL}/login.html`);
     await page.locator('#username').fill(username);
@@ -44,7 +52,7 @@ async function expectSignedInAs(page, username, role) {
 }
 
 function registerAccountMenuChecks() {
-    test('account menu shows the signed-in username as text and replaces it after switching accounts', async ({ page, context, baseURL }) => {
+    test('account menu shows the signed-in username as text and replaces it after switching accounts', async ({ page, context, baseURL, playwright }) => {
         test.setTimeout(120_000);
         await withIsolatedReadinessApp(baseURL, async appURL => {
             const password = crypto.randomBytes(24).toString('base64url');
@@ -57,6 +65,17 @@ function registerAccountMenuChecks() {
                     data: { username, password, passwordConfirmation: password, role: 'viewer' }
                 });
                 expect(created.status()).toBe(201);
+                // New local accounts are offered MFA once after signing in;
+                // finish that up front so each sign-in opens the application.
+                const viewer = await playwright.request.newContext();
+                try {
+                    const signedIn = await viewer.post(`${appURL}/api/auth/login`, { data: { username, password } });
+                    expect(signedIn.status()).toBe(200);
+                    const onboarded = await viewer.put(`${appURL}/api/auth/me/mfa-onboarding`, { data: {} });
+                    expect(onboarded.status()).toBe(200);
+                } finally {
+                    await viewer.dispose();
+                }
             }
 
             await page.goto(`${appURL}/`);
@@ -78,14 +97,33 @@ function registerAccountMenuChecks() {
             expect(await page.evaluate(() => window.__accountMenuInjected)).toBeUndefined();
             await expect(page.locator('#account-menu-popover')).not.toContainText('menu-admin');
 
-            // Sign out elsewhere, then simulate the browser restoring this page
-            // from its back/forward cache: the stale account must not remain.
+            // Simulate the browser restoring this page from its back/forward
+            // cache. While the same account is signed in, the session is
+            // checked again but the page is left as it was.
+            await page.evaluate(() => { window.__accountMenuPageMarker = 1; });
+            await restoreFromBackForwardCache(page);
+            expect(await page.evaluate(() => window.__accountMenuPageMarker)).toBe(1);
+            await expectSignedInAs(page, hostileUsername, 'viewer');
+
+            // Another account signing in elsewhere in this browser replaces
+            // the restored page, so it never shows the previous account.
+            const switched = await context.request.post(`${appURL}/api/auth/login`, {
+                data: { username: longUsername, password }
+            });
+            expect(switched.status()).toBe(200);
+            await restoreFromBackForwardCache(page);
+            await page.waitForFunction(name => window.app?.currentUser?.username === name, longUsername);
+            expect(await page.evaluate(() => window.__accountMenuPageMarker)).toBeUndefined();
+            await expectSignedInAs(page, longUsername, 'viewer');
+            await expect(page.locator('#account-menu-popover')).not.toContainText(hostileUsername);
+
+            // Sign out elsewhere: the restored page leaves for sign-in.
             const loggedOut = await context.request.post(`${appURL}/api/auth/logout`);
             expect(loggedOut.status()).toBe(200);
-            await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+            await restoreFromBackForwardCache(page);
             await expect(page).toHaveURL(/\/login\.html$/);
             await expect(page.locator('#username')).toBeVisible();
-            await expect(page.getByText(hostileUsername)).toHaveCount(0);
+            await expect(page.getByText(longUsername)).toHaveCount(0);
 
             await signIn(page, appURL, longUsername, password);
             await expectSignedInAs(page, longUsername, 'viewer');
