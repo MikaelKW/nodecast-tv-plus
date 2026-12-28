@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { spawnMediaTool } = require('../services/mediaToolNetwork');
 const auth = require('../auth');
-const { appendHttpReconnectArgs } = require('../services/ffmpegNetwork');
+const { appendHttpReconnectArgs, inputAnalysisArgs } = require('../services/ffmpegNetwork');
 const { FFMPEG_PROTOCOL_WHITELIST, redactText, redactUrl } = require('../services/urlSecurity');
 const { authorizeMediaUrl } = require('../services/mediaAccess');
 const { mediaProcessLimit } = require('../services/concurrencyLimiter');
@@ -48,8 +48,7 @@ function probeStream(url, ffprobePath, userAgent = null, timeout = 15000, signal
             '-print_format', 'json',
             '-show_streams',
             '-show_format',
-            '-probesize', '5000000',
-            '-analyzeduration', '5000000',
+            ...inputAnalysisArgs(url, 5000000, 5000000),
             url
         );
 

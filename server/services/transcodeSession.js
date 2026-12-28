@@ -19,7 +19,7 @@ const crypto = require('crypto');
 const EventEmitter = require('events');
 const hwDetect = require('./hwDetect');
 const { FFMPEG_PROTOCOL_WHITELIST, redactText, redactUrl, validateHttpUrl } = require('./urlSecurity');
-const { appendHttpReconnectArgs } = require('./ffmpegNetwork');
+const { appendHttpReconnectArgs, inputAnalysisArgs } = require('./ffmpegNetwork');
 const diagnosticEvents = require('./diagnosticEvents');
 
 // Session storage
@@ -351,8 +351,7 @@ class TranscodeSession extends EventEmitter {
             ? []
             : appendHttpReconnectArgs([]);
         args.push(
-            '-probesize', '2000000',
-            '-analyzeduration', '3000000',
+            ...inputAnalysisArgs(this.url, 2000000, 3000000),
             '-fflags', '+genpts+discardcorrupt',
             '-err_detect', 'ignore_err',
             ...reconnectArgs

@@ -1,7 +1,7 @@
 'use strict';
 
 const { FFMPEG_PROTOCOL_WHITELIST } = require('./urlSecurity');
-const { appendHttpReconnectArgs } = require('./ffmpegNetwork');
+const { appendHttpReconnectArgs, inputAnalysisArgs } = require('./ffmpegNetwork');
 
 const MAX_AUDIO_CODEC_HINTS = 16;
 const AUDIO_CODEC_PATTERN = /^[a-z0-9][a-z0-9_.-]{0,31}$/;
@@ -43,8 +43,7 @@ function buildRemuxArgs({ url, userAgent, audioCodecs = [], output = '-' }) {
         '-loglevel', 'warning',
         '-user_agent', userAgent,
         // Standard probe size to handle complex containers (MKV) correctly
-        '-probesize', '5000000',
-        '-analyzeduration', '5000000',
+        ...inputAnalysisArgs(url, 5000000, 5000000),
         // Error resilience: discard corrupt packets, generate timestamps, ignore DTS, no buffering
         '-fflags', '+genpts+discardcorrupt+igndts+nobuffer',
         // Ignore errors in stream and continue

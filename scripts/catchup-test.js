@@ -5,8 +5,11 @@ const http = require('node:http');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const catchup = require('../server/services/catchup');
+const { inputAnalysisArgs } = require('../server/services/ffmpegNetwork');
+const { buildRemuxArgs } = require('../server/services/remux');
+const { TranscodeSession } = require('../server/services/transcodeSession');
 const { isApplicationReady } = require('./helpers/applicationReadiness');
 
 const projectRoot = path.join(__dirname, '..');
@@ -380,12 +383,70 @@ async function testRoute() {
     }
 }
 
+/**
+ * A recording that starts just after a keyframe, with the next one more than
+ * four seconds later, as providers with a five-second keyframe interval send.
+ */
+function recordingWithLateKeyframe() {
+    const ffmpeg = require('ffmpeg-static');
+    const ffprobe = require('@ffprobe-installer/ffprobe').path;
+    const encoded = spawnSync(ffmpeg, [
+        '-v', 'error',
+        '-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=25:duration=12',
+        '-f', 'lavfi', '-i', 'sine=sample_rate=48000:duration=12',
+        '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
+        '-g', '125', '-keyint_min', '125', '-sc_threshold', '0',
+        '-c:a', 'aac', '-f', 'mpegts', 'pipe:1'
+    ], { maxBuffer: 64 * 1024 * 1024 });
+    assert.equal(encoded.status, 0, String(encoded.stderr));
+    const packets = spawnSync(ffprobe, [
+        '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'packet=pos', '-of', 'csv=p=0', 'pipe:0'
+    ], { input: encoded.stdout, encoding: 'utf8' });
+    // Older ffprobe versions print empty lines between packets.
+    const positions = packets.stdout.split(/\r?\n/).map(line => Number.parseInt(line, 10)).filter(Number.isFinite);
+    const position = positions[15];
+    assert.ok(position > 0, 'The fixture has a packet to start from.');
+    return { ffprobe, recording: encoded.stdout.subarray(position - (position % 188)) };
+}
+
+function testRecordingAnalysis() {
+    const archiveUrl = catchup.buildTimeshiftUrl(
+        { url: 'http://provider.example:8080/base/', username: 'user', password: 'secret' },
+        42, Date.parse('2026-07-01T18:30:00Z'), 60, null
+    );
+    const liveUrl = 'http://provider.example:8080/live/user/secret/42.ts';
+    assert.deepEqual(inputAnalysisArgs(liveUrl, 2000000, 3000000), ['-probesize', '2000000', '-analyzeduration', '3000000']);
+    assert.deepEqual(inputAnalysisArgs('http://provider.example/live/timeshift-channel.ts', 2000000, 3000000),
+        ['-probesize', '2000000', '-analyzeduration', '3000000']);
+
+    const { ffprobe, recording } = recordingWithLateKeyframe();
+    const videoSize = limits => spawnSync(ffprobe, [
+        '-v', 'error', ...limits, '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', 'pipe:0'
+    ], { input: recording, encoding: 'utf8' }).stdout.trim().split(/\r?\n/)[0];
+    assert.notEqual(videoSize(inputAnalysisArgs(liveUrl, 2000000, 3000000)), '320,180', 'The fixture needs more than the ordinary limits.');
+
+    // Every playback path finds the video, not only managed sessions.
+    const limitsIn = args => {
+        const index = args.indexOf('-probesize');
+        return args.slice(index, index + 4);
+    };
+    const session = new TranscodeSession(archiveUrl, { userAgent: 'test' });
+    for (const args of [
+        session.buildFFmpegArgs(),
+        buildRemuxArgs({ url: archiveUrl, userAgent: 'test' }),
+        inputAnalysisArgs(archiveUrl, 2000000, 3000000)
+    ]) {
+        assert.equal(videoSize(limitsIn(args)), '320,180');
+    }
+}
+
 async function run() {
     testArchiveWindow();
     testProviderTime();
     testResolveRequest();
     testTimeshiftUrl();
     testArchiveListingStatus();
+    testRecordingAnalysis();
     await testRoute();
     console.log('Catch-up tests passed.');
 }

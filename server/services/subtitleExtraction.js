@@ -1,5 +1,5 @@
 const { FFMPEG_PROTOCOL_WHITELIST } = require('./urlSecurity');
-const { appendHttpReconnectArgs } = require('./ffmpegNetwork');
+const { appendHttpReconnectArgs, inputAnalysisArgs } = require('./ffmpegNetwork');
 
 function buildSubtitleExtractionArgs({
     url,
@@ -13,8 +13,7 @@ function buildSubtitleExtractionArgs({
         '-hide_banner',
         '-loglevel', 'warning',
         '-user_agent', userAgent,
-        '-probesize', '5000000',
-        '-analyzeduration', '5000000',
+        ...inputAnalysisArgs(url, 5000000, 5000000),
         ...appendHttpReconnectArgs([]),
         '-protocol_whitelist', FFMPEG_PROTOCOL_WHITELIST
     ];
