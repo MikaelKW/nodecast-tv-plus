@@ -59,6 +59,10 @@
         }
     }
 
+    function imageUrls(...values) {
+        return [...new Set(values.map(safeImageUrl).filter(Boolean))];
+    }
+
     function parseYear(...values) {
         for (const value of values) {
             const match = typeof value === 'number'
@@ -74,22 +78,6 @@
     function yearFromName(name) {
         const match = typeof name === 'string' ? name.match(/(?:[([](\d{4})[)\]]|\s[-\u2013|]\s*(\d{4}))\s*$/) : null;
         return match ? parseYear(match[1] || match[2]) : '';
-    }
-
-    /**
-     * Remove common provider decorations from a title for searching:
-     * a trailing "(2004)" or " - 2004" and a leading language or quality
-     * tag such as "EN - ", "|NL| " or "[4K] ".
-     */
-    function cleanTitle(name) {
-        let result = text(name, 300);
-        result = result.replace(/\s*(?:[([]\d{4}[)\]]|\s[-\u2013|]\s*\d{4})\s*$/, '');
-        for (let i = 0; i < 2; i += 1) {
-            result = result
-                .replace(/^\s*[|[(]\s*[A-Za-z0-9+]{2,6}\s*[|\])]\s*[-:|]?\s*/, '')
-                .replace(/^\s*[A-Z]{2,3}(?:-[A-Z]{2})?\s*[-:|]\s+/, '');
-        }
-        return result.trim();
     }
 
     function parseRating(value, max) {
@@ -164,19 +152,6 @@
         return items;
     }
 
-    function parseTmdbId(kind, ...values) {
-        for (const value of values) {
-            if (typeof value === 'number' && Number.isInteger(value) && value > 0) return String(value);
-            if (typeof value !== 'string') continue;
-            const trimmed = value.trim();
-            if (/^\d{1,10}$/.test(trimmed) && Number(trimmed) > 0) return trimmed;
-            const path = kind === 'series' ? 'tv' : 'movie';
-            const match = trimmed.match(new RegExp(`^https?://(?:www\\.)?themoviedb\\.org/${path}/(\\d{1,10})(?:[-/?#]|$)`, 'i'));
-            if (match) return match[1];
-        }
-        return '';
-    }
-
     function parseImdbId(...values) {
         for (const value of values) {
             if (typeof value !== 'string') continue;
@@ -206,9 +181,13 @@
             ? details.info
             : {};
 
-        const listName = text(item.name, 300);
-        const title = firstText([info.name, listName], 300) || (type === 'series' ? 'Untitled series' : 'Untitled movie');
+        // The title is shown exactly as the catalogue lists it, so the panel
+        // matches the grid. The detail response may name it differently.
+        const listName = typeof item.name === 'string' && item.name.trim() ? item.name : text(item.name, 300);
+        const infoName = text(info.name, 300);
+        const title = listName || infoName || (type === 'series' ? 'Untitled series' : 'Untitled movie');
         const originalTitle = text(info.o_name, 300);
+        const repeatsOriginal = [title, infoName].some(name => name.toLowerCase().includes(originalTitle.toLowerCase()));
         const releaseDate = firstText([info.releasedate, info.releaseDate, info.release_date, item.releaseDate, item.releasedate], 40);
 
         let runtime = 0;
@@ -223,12 +202,16 @@
         const ratingFive = ratingTen === null
             ? (parseRating(info.rating_5based, 5) ?? parseRating(item.rating_5based, 5))
             : null;
+        // Catalogue artwork first: the image proxy always accepts it, while
+        // other hosts named only in the detail response can be refused.
+        const posters = imageUrls(item.stream_icon, item.cover, info.cover_big, info.movie_image, info.cover);
+        const backdrops = imageUrls(info.backdrop_path, item.backdrop_path);
 
         return {
             kind: type,
             title,
-            originalTitle: originalTitle && originalTitle.toLowerCase() !== title.toLowerCase() ? originalTitle : '',
-            searchTitle: cleanTitle(originalTitle || title) || cleanTitle(listName) || title,
+            originalTitle: repeatsOriginal ? '' : originalTitle,
+            searchTitle: originalTitle || infoName || text(title, 300),
             year: parseYear(releaseDate, info.year, item.year) || yearFromName(listName),
             releaseDate,
             genres: splitList(info.genre || item.genre, MAX_GENRES),
@@ -241,10 +224,10 @@
             director: firstText([info.director, item.director], MAX_CREDIT_LENGTH),
             country: text(info.country, 120),
             ageRating: firstText([info.mpaa_rating, info.age], 40),
-            poster: safeImageUrl(info.cover_big) || safeImageUrl(info.movie_image) || safeImageUrl(info.cover)
-                || safeImageUrl(item.cover) || safeImageUrl(item.stream_icon),
-            backdrop: safeImageUrl(info.backdrop_path) || safeImageUrl(item.backdrop_path),
-            tmdbId: parseTmdbId(type, info.tmdb_id, info.tmdb, item.tmdb_id, item.tmdb, info.kinopoisk_url),
+            posters,
+            poster: posters[0] || '',
+            backdrops,
+            backdrop: backdrops[0] || '',
             imdbId: parseImdbId(info.imdb_id, info.imdb, item.imdb_id, item.imdb),
             trailerId: parseTrailerId(info.youtube_trailer || item.youtube_trailer || item.trailer)
         };
@@ -282,7 +265,9 @@
                 url: `https://www.imdb.com/title/${meta.imdbId}/`
             });
         } else if (meta.searchTitle) {
-            const query = meta.year ? `${meta.searchTitle} ${meta.year}` : meta.searchTitle;
+            const query = meta.year && !meta.searchTitle.includes(meta.year)
+                ? `${meta.searchTitle} ${meta.year}`
+                : meta.searchTitle;
             const titleType = meta.kind === 'series' ? 'tv' : 'ft';
             result.push({
                 id: 'imdb',
@@ -290,14 +275,6 @@
                 exact: false,
                 description: `Search IMDb for ${meta.title}`,
                 url: `https://www.imdb.com/find/?q=${encodeURIComponent(query)}&s=tt&ttype=${titleType}`
-            });
-        }
-        if (meta.tmdbId) {
-            result.push({
-                id: 'tmdb',
-                label: 'TMDB',
-                description: `Open ${meta.title} on The Movie Database`,
-                url: `https://www.themoviedb.org/${meta.kind === 'series' ? 'tv' : 'movie'}/${meta.tmdbId}`
             });
         }
         if (meta.trailerId) {
@@ -352,20 +329,17 @@
     }
 
     /**
-     * Ways to load a validated http(s) provider image. Like the Movies and
-     * Series grids, artwork goes through the application's image proxy, so
-     * the browser never contacts the provider's image host itself.
+     * Proxy addresses for one or more provider images, in order of
+     * preference. Like the Movies and Series grids, artwork goes through the
+     * application's image proxy, so the browser never contacts the
+     * provider's image host itself.
      */
     function imageCandidates(value) {
-        const url = safeImageUrl(value);
-        if (!url) return [];
+        const urls = imageUrls(...(Array.isArray(value) ? value : [value]));
         const NodeCastUrlApi = typeof NodeCastUrl !== 'undefined' ? NodeCastUrl : null;
-        if (NodeCastUrlApi?.image) return [NodeCastUrlApi.image(url)];
-        return [`/api/proxy/image?url=${encodeURIComponent(url)}`];
-    }
-
-    function imageSrc(value) {
-        return imageCandidates(value)[0] || '';
+        return urls.map(url => NodeCastUrlApi?.image
+            ? NodeCastUrlApi.image(url)
+            : `/api/proxy/image?url=${encodeURIComponent(url)}`);
     }
 
     /**
@@ -470,11 +444,16 @@
         // Full-bleed artwork: the backdrop, or a blurred poster without one.
         const media = element('div', 'vod-hero-media');
         media.setAttribute('aria-hidden', 'true');
-        const art = meta.backdrop || meta.poster;
-        if (art) {
+        if (meta.backdrop || meta.poster) {
             const image = element('img', meta.backdrop ? 'vod-hero-backdrop' : 'vod-hero-backdrop is-poster-art');
             image.alt = '';
-            loadImage(image, art, { onFail: () => image.remove() });
+            const usePoster = () => {
+                root.classList.replace('has-backdrop', 'no-backdrop');
+                image.classList.add('is-poster-art');
+                loadImage(image, meta.posters, { onFail: () => image.remove() });
+            };
+            if (meta.backdrop) loadImage(image, meta.backdrops, { onFail: usePoster });
+            else usePoster();
             media.appendChild(image);
         }
         media.appendChild(element('div', 'vod-hero-scrim'));
@@ -484,7 +463,7 @@
         const poster = element('img', 'vod-details-poster');
         poster.id = ids.poster;
         poster.alt = `Poster for ${meta.title}`;
-        loadImage(poster, meta.poster, { fallback: PLACEHOLDER_IMAGE });
+        loadImage(poster, meta.posters, { fallback: PLACEHOLDER_IMAGE });
         inner.appendChild(poster);
 
         const main = element('div', 'vod-details-main vod-hero-info');
@@ -608,7 +587,8 @@
     function release(container) {
         if (!container) return;
         for (const entry of Array.from(plotObservers)) {
-            if (container.contains(entry.plot) || !entry.plot.isConnected) {
+            // A block that is rendered but not inserted yet is left alone.
+            if (container.contains(entry.plot)) {
                 if (entry.frame !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(entry.frame);
                 if (entry.timer !== null) clearTimeout(entry.timer);
                 plotObservers.delete(entry);
@@ -657,14 +637,11 @@
         hasDetails,
         trackedPlotCount,
         applyFavoriteState,
-        imageSrc,
         imageCandidates,
         loadImage,
-        cleanTitle,
         formatRuntime,
         runtimeSeconds,
         safeImageUrl,
-        parseTmdbId,
         parseImdbId,
         parseTrailerId,
         text

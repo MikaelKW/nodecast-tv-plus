@@ -510,7 +510,7 @@ class SeriesPage {
         const seasons = this.sortedSeasons(info);
         const regular = seasons.find(season => String(season) !== '0') ?? seasons[0];
         const selected = seasons.includes(this.selectedSeason) ? this.selectedSeason : regular;
-        const seriesPoster = VodDetails.normalize('series', series, info || {}).poster;
+        const seriesPosters = VodDetails.normalize('series', series, info || {}).posters;
 
         const section = document.createElement('section');
         section.className = 'vod-seasons';
@@ -562,7 +562,7 @@ class SeriesPage {
             group.setAttribute('aria-labelledby', tab.id);
             group.hidden = !isSelected;
 
-            episodes.forEach(ep => group.appendChild(this.createEpisodeCard(series, seasonNum, ep, seriesPoster)));
+            episodes.forEach(ep => group.appendChild(this.createEpisodeCard(series, seasonNum, ep, seriesPosters)));
             panels.push(group);
         });
 
@@ -596,7 +596,7 @@ class SeriesPage {
         this.seasonsContainer.replaceChildren(section);
     }
 
-    createEpisodeCard(series, seasonNum, ep, fallbackImage) {
+    createEpisodeCard(series, seasonNum, ep, fallbackImages) {
         const episodeNum = VodDetails.text(ep?.episode_num, 10) || '1';
         const title = VodDetails.text(ep?.title, 300) || `Episode ${episodeNum}`;
         const epInfo = ep?.info && typeof ep.info === 'object' && !Array.isArray(ep.info) ? ep.info : {};
@@ -621,7 +621,7 @@ class SeriesPage {
         img.alt = '';
         img.loading = 'lazy';
         img.decoding = 'async';
-        const artwork = VodDetails.safeImageUrl(epInfo.movie_image) || fallbackImage;
+        const artwork = [epInfo.movie_image, ...fallbackImages];
         if (VodDetails.loadImage(img, artwork, { onFail: () => img.remove() })) thumb.appendChild(img);
         const play = document.createElement('span');
         play.className = 'episode-thumb-play';

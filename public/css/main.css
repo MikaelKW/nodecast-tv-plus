@@ -6727,6 +6727,7 @@ body.mfa-onboarding-active .mobile-menu-toggle {
   position: absolute;
   inset: 0;
   z-index: -1;
+  overflow: hidden;
   pointer-events: none;
 }
 

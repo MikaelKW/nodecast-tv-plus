@@ -148,13 +148,14 @@ async function openHarness(page) {
     }
 }
 
-async function showMovies(page, cards = 2) {
+async function showMovies(page, cards = 2, { exact = true } = {}) {
     await page.evaluate(async () => {
         document.getElementById('page-movies').classList.add('page', 'active');
         window.moviesPage = new MoviesPage(window.app);
         await window.moviesPage.show();
     });
-    await expect(page.locator('.movie-card')).toHaveCount(cards);
+    if (exact) await expect(page.locator('.movie-card')).toHaveCount(cards);
+    else await expect.poll(() => page.locator('.movie-card').count()).toBeGreaterThanOrEqual(cards);
 }
 
 async function showSeries(page) {
@@ -179,12 +180,14 @@ test('clicking a movie opens its details instead of starting playback', async ({
     await expect(details).toBeVisible();
     await expect(details).toHaveAttribute('aria-hidden', 'false');
     await expect(page.locator('#movies-grid')).toBeHidden();
-    await expect(page.locator('#movie-details-title')).toHaveText('The Chronicles of Riddick');
+    // The title stays as the provider lists it, as on the grid card.
+    await expect(page.locator('#movie-details-title')).toHaveText('The Chronicles of Riddick (2004)');
     await expect(page.locator('#movie-details .vod-fact-year')).toHaveText('2004');
     await expect(page.locator('#movie-details .vod-fact-runtime')).toHaveText('2h 14m');
     await expect(page.locator('#movie-details .vod-fact-rating')).toContainText('6.5/10');
     await expect(page.locator('#movie-details .vod-genre')).toHaveText(['Action', 'Science Fiction']);
     await expect(page.locator('#movie-details-plot')).toHaveText('Escaped convict Riddick is caught between opposing forces.');
+    await expect(page.locator('#movie-details .vod-plot-more'), 'a short plot needs no toggle').toBeHidden();
     await expect(page.locator('#movie-details .vod-credit')).toHaveText([
         'DirectorDavid Twohy',
         'CastVin Diesel, Thandie Newton',
@@ -197,7 +200,7 @@ test('clicking a movie opens its details instead of starting playback', async ({
     await expect(imdb).toHaveAttribute('href', 'https://www.imdb.com/find/?q=The%20Chronicles%20of%20Riddick%202004&s=tt&ttype=ft');
     await expect(imdb).toHaveAttribute('target', '_blank');
     await expect(imdb).toHaveAttribute('rel', 'noopener noreferrer');
-    await expect(page.locator('#movie-details .vod-link-tmdb')).toHaveAttribute('href', 'https://www.themoviedb.org/movie/2789');
+    await expect(page.locator('#movie-details .vod-link')).toHaveText(['Search IMDb', 'Trailer']);
     await expect(page.locator('#movie-details .vod-link-trailer')).toHaveAttribute('href', 'https://www.youtube.com/watch?v=cSqQxoT3wMQ');
 
     // Nothing has been requested for playback yet.
@@ -290,7 +293,7 @@ test('provider failures and slow responses never replace the wrong details', asy
     await expect(page.locator('#movie-details .vod-details-status')).toHaveText('More details are not available from the provider right now.');
     await expect(page.locator('#movie-details-title')).toHaveText('The Chronicles of Riddick (2004)');
     await expect(page.locator('#movie-details .vod-fact-rating')).toContainText('6.5/10');
-    await expect(page.locator('#movie-details .vod-link-imdb')).toHaveAttribute('href', /q=The%20Chronicles%20of%20Riddick%202004/);
+    await expect(page.locator('#movie-details .vod-link-imdb')).toHaveAttribute('href', /q=The%20Chronicles%20of%20Riddick%20\(2004\)/);
     await page.locator('#movie-details .vod-play-btn').click();
     await expect.poll(() => page.evaluate(() => harness.plays.length)).toBe(1);
 });
@@ -340,24 +343,76 @@ test('an exact IMDb ID opens the title page', async ({ page }) => {
     const imdb = page.locator('#movie-details .vod-link-imdb');
     await expect(imdb).toHaveText('IMDb');
     await expect(imdb).toHaveAttribute('href', 'https://www.imdb.com/title/tt0296572/');
-    await expect(imdb).toHaveAttribute('aria-label', 'Open The Chronicles of Riddick on IMDb (opens in a new tab)');
+    await expect(imdb).toHaveAttribute('aria-label', 'Open The Chronicles of Riddick (2004) on IMDb (opens in a new tab)');
 });
 
 test('provider text is rendered as text in the details view', async ({ page }) => {
     await page.evaluate(hostile => {
+        const list = API.proxy.xtream.vodStreams;
+        API.proxy.xtream.vodStreams = async () => (await list()).map(movie => (
+            movie.stream_id === 500 ? { ...movie, name: hostile } : movie
+        ));
         const original = API.proxy.xtream.vodInfo;
         API.proxy.xtream.vodInfo = async (...args) => {
             const result = await original(...args);
-            return { ...result, info: { ...result.info, name: hostile, plot: hostile, cast: hostile, genre: hostile } };
+            return { ...result, info: { ...result.info, name: hostile, o_name: `${hostile} original`, plot: hostile, cast: hostile, genre: hostile } };
         };
     }, HOSTILE);
     await showMovies(page);
-    await page.locator('.movie-card', { hasText: 'Second Movie' }).click();
+    await page.locator('.movie-card', { hasText: HOSTILE }).click();
     await expect(page.locator('#movie-details-title')).toHaveText(HOSTILE);
     await expect(page.locator('#movie-details-plot')).toHaveText(HOSTILE);
     expect(await page.locator('#movie-details-summary img').evaluateAll(images =>
         images.filter(image => !image.classList.contains('vod-details-poster')).length)).toBe(0);
     expect(await page.evaluate(() => window.__injected)).toBeUndefined();
+});
+
+test('the title stays exactly as listed, with prefixes and symbols', async ({ page }) => {
+    const listed = 'EN\u2503 Blue Planet III (2026)';
+    await page.evaluate(name => {
+        const list = API.proxy.xtream.vodStreams;
+        API.proxy.xtream.vodStreams = async () => (await list()).map(movie => (
+            movie.stream_id === 500 ? { ...movie, name } : movie
+        ));
+    }, listed);
+    await showMovies(page);
+    await page.locator('.movie-card', { hasText: 'Blue Planet' }).click();
+    await expect(page.locator('#movie-details-plot')).toHaveText('The second plot.');
+    expect(await page.locator('#movie-details-title').evaluate(el => el.textContent)).toBe(listed);
+});
+
+test('artwork the image proxy refuses falls back to the catalogue poster', async ({ page }) => {
+    const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+    await page.route('**/api/proxy/image?**', route => (
+        route.request().url().includes('catalogue-poster')
+            ? route.fulfill({ contentType: 'image/png', body: pixel })
+            : route.fulfill({ status: 403, body: 'Media target is not authorized' })
+    ));
+    await page.evaluate(() => {
+        const list = API.proxy.xtream.vodStreams;
+        API.proxy.xtream.vodStreams = async () => (await list()).map(movie => ({
+            ...movie, stream_icon: 'https://image.example.test/catalogue-poster.png'
+        }));
+        const original = API.proxy.xtream.vodInfo;
+        API.proxy.xtream.vodInfo = async (...args) => {
+            const result = await original(...args);
+            return { ...result, info: { ...result.info, cover_big: 'https://elsewhere.example.test/large.jpg' } };
+        };
+    });
+    await showMovies(page);
+    await page.locator('.movie-card', { hasText: 'The Chronicles of Riddick' }).click();
+    await expect(page.locator('#movie-details .vod-fact-runtime')).toHaveText('2h 14m');
+    const loaded = selector => page.locator(selector).evaluate(image => (
+        image.src.includes('catalogue-poster') && image.complete && image.naturalWidth > 0
+    ));
+    await expect.poll(() => loaded('#movie-details-poster')).toBe(true);
+    await expect.poll(() => loaded('#movie-details .vod-hero-backdrop')).toBe(true);
+    await expect(page.locator('#movie-details .vod-hero')).toHaveClass(/no-backdrop/);
+
+    // Playback keeps the poster the application can load.
+    await page.locator('#movie-details .vod-play-btn').click();
+    await expect.poll(() => page.evaluate(() => harness.plays[0]?.content.poster))
+        .toBe('https://image.example.test/catalogue-poster.png');
 });
 
 test('series details show metadata, keyboard-operable seasons and a play action', async ({ page }) => {
@@ -442,7 +497,8 @@ test.describe('narrow screens', () => {
 test('Back returns to the same place in the grid', async ({ page }) => {
     await page.evaluate(() => { harness.extraMovies = 70; });
     await page.setViewportSize({ width: 1280, height: 720 });
-    await showMovies(page, 24);
+    // Further batches may load at once while cards are still short.
+    await showMovies(page, 24, { exact: false });
     const grid = page.locator('#movies-grid');
     // Scroll far enough that further batches load, then pick a card below the fold.
     for (let i = 0; i < 4; i += 1) {
@@ -518,6 +574,7 @@ test('the plot is clamped with a More toggle', async ({ page }) => {
     const more = page.locator('#movie-details .vod-plot-more');
     await expect(more).toBeVisible();
     await expect(more).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.locator('#movie-details-plot')).toHaveClass(/is-clamped/);
     const clamped = await page.locator('#movie-details-plot').evaluate(el => el.clientHeight);
     await more.click();
     await expect(more).toHaveAttribute('aria-expanded', 'true');

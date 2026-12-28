@@ -33,7 +33,7 @@ const vodInfo = {
 
 const movie = VodDetails.normalize('movie', movieItem, vodInfo);
 assert.equal(movie.kind, 'movie');
-assert.equal(movie.title, 'The Chronicles of Riddick');
+assert.equal(movie.title, movieItem.name, 'the title is the catalogue title, unchanged');
 assert.equal(movie.originalTitle, '', 'identical original title is not repeated');
 assert.equal(movie.year, '2004');
 assert.equal(movie.runtimeSeconds, 8046);
@@ -45,20 +45,18 @@ assert.equal(movie.plot, 'After years of outrunning bounty hunters, escaped conv
     'control and bidirectional characters are removed');
 assert.equal(movie.cast, 'Vin Diesel, Thandie Newton');
 assert.equal(movie.director, 'David Twohy');
-assert.equal(movie.poster, 'https://image.example.test/w600/poster.jpg');
+assert.equal(movie.poster, 'https://image.example.test/list-poster.jpg');
 assert.equal(movie.backdrop, 'https://image.example.test/w1280/backdrop.jpg');
-assert.equal(movie.tmdbId, '2789');
 assert.equal(movie.imdbId, '');
 assert.equal(movie.trailerId, 'cSqQxoT3wMQ');
 
 const movieLinks = VodDetails.links(movie);
-assert.deepEqual(movieLinks.map(link => link.id), ['imdb', 'tmdb', 'trailer']);
+assert.deepEqual(movieLinks.map(link => link.id), ['imdb', 'trailer']);
 assert.equal(movieLinks[0].url, 'https://www.imdb.com/find/?q=The%20Chronicles%20of%20Riddick%202004&s=tt&ttype=ft',
     'without an IMDb ID the link searches IMDb by title and year');
 assert.equal(movieLinks[0].label, 'Search IMDb', 'a search is labelled as a search');
 assert.equal(movieLinks[0].exact, false);
-assert.equal(movieLinks[1].url, 'https://www.themoviedb.org/movie/2789');
-assert.equal(movieLinks[2].url, 'https://www.youtube.com/watch?v=cSqQxoT3wMQ');
+assert.equal(movieLinks[1].url, 'https://www.youtube.com/watch?v=cSqQxoT3wMQ');
 
 // A provider-supplied IMDb ID links to the title page.
 const withImdb = VodDetails.normalize('movie', { name: 'Example' }, { info: { imdb_id: 'tt0296572' } });
@@ -71,19 +69,18 @@ assert.equal(VodDetails.links(VodDetails.normalize('movie', { name: 'Example', i
 // Catalogue-only data (no vod_info, as for an unreachable provider).
 const sparse = VodDetails.normalize('movie', { name: 'NL - Sparse Movie (1999)', rating: '0', rating_5based: 4 });
 assert.equal(sparse.title, 'NL - Sparse Movie (1999)');
-assert.equal(sparse.searchTitle, 'Sparse Movie', 'provider prefixes and year suffixes are not searched');
+assert.equal(sparse.searchTitle, 'NL - Sparse Movie (1999)', 'the title is searched as the provider lists it');
 assert.equal(sparse.year, '1999', 'year falls back to the catalogue name');
 assert.equal(sparse.ratingTen, null, 'a zero rating is treated as missing');
 assert.equal(sparse.ratingFive, 4);
 assert.deepEqual(VodDetails.facts(sparse).map(fact => fact.text), ['1999', '4/5']);
 assert.equal(sparse.poster, '');
-assert.equal(VodDetails.links(sparse)[0].url, 'https://www.imdb.com/find/?q=Sparse%20Movie%201999&s=tt&ttype=ft');
-assert.equal(VodDetails.cleanTitle('|EN| [4K] Movie Title (2020)'), 'Movie Title');
-assert.equal(VodDetails.cleanTitle('Splitting Up Together - 2018'), 'Splitting Up Together');
+assert.equal(VodDetails.links(sparse)[0].url, 'https://www.imdb.com/find/?q=NL%20-%20Sparse%20Movie%20(1999)&s=tt&ttype=ft',
+    'a year already in the title is not repeated');
+assert.equal(VodDetails.normalize('movie', { name: 'EN\u2503 Blue Planet  III (2026)' }, { info: { name: 'Blue Planet III' } }).title,
+    'EN\u2503 Blue Planet  III (2026)', 'provider prefixes and spacing are kept');
+assert.equal(VodDetails.normalize('movie', { name: 'Listed' }, { info: { name: 'Listed', o_name: 'Autre titre' } }).originalTitle, 'Autre titre');
 assert.equal(VodDetails.normalize('series', { name: 'Splitting Up Together - 2018' }).year, '2018');
-assert.equal(VodDetails.cleanTitle('Blade Runner 2049'), 'Blade Runner 2049', 'a year that is part of the title is kept');
-assert.equal(VodDetails.cleanTitle('Show \u2013 2019'), 'Show');
-assert.equal(VodDetails.cleanTitle('Spider-2000'), 'Spider-2000', 'a hyphen inside the title is kept');
 
 // Empty provider responses ({ info: [] }) are handled like missing details.
 assert.equal(VodDetails.normalize('movie', { name: 'X' }, { info: [], movie_data: [] }).title, 'X');
@@ -100,7 +97,7 @@ assert.equal(VodDetails.hasDetails({}), false);
 assert.equal(VodDetails.hasDetails(null), false);
 assert.equal(VodDetails.hasDetails('error'), false);
 
-// Series: list data plus get_series_info. Episode TMDB IDs are not series IDs.
+// Series: list data plus get_series_info.
 const series = VodDetails.normalize('series', {
     name: 'Super Mario Bros. 3',
     cover: 'https://image.example.test/cover.jpg',
@@ -110,18 +107,14 @@ const series = VodDetails.normalize('series', {
     backdrop_path: ['https://image.example.test/w1280/series.jpg']
 }, {
     info: { genre: 'Family, Animation, Kids', cast: 'Walker Boone', episode_run_time: '11' },
-    episodes: { 1: [{ id: '1', info: { tmdb_id: 518700 } }] }
+    episodes: { 1: [{ id: '1' }] }
 });
 assert.equal(series.kind, 'series');
 assert.equal(series.year, '1990');
 assert.equal(series.episodeRuntimeMinutes, 11);
-assert.equal(series.tmdbId, '');
 assert.deepEqual(VodDetails.facts(series).map(fact => fact.text), ['1990', '11 min per episode', '8/10']);
 assert.equal(VodDetails.links(series)[0].url,
     'https://www.imdb.com/find/?q=Super%20Mario%20Bros.%203%201990&s=tt&ttype=tv');
-const seriesWithTmdb = VodDetails.normalize('series', { name: 'S' }, { info: { tmdb: '1396' } });
-assert.equal(seriesWithTmdb.tmdbId, '1396');
-assert.equal(VodDetails.links(seriesWithTmdb)[1].url, 'https://www.themoviedb.org/tv/1396');
 
 // Untrusted URLs and identifiers are rejected rather than linked.
 for (const unsafe of [
@@ -135,9 +128,6 @@ for (const unsafe of [
     assert.equal(VodDetails.safeImageUrl(unsafe), '', `Expected ${unsafe} to be rejected`);
 }
 assert.equal(VodDetails.safeImageUrl([' ', 'https://image.example.test/b.jpg']), 'https://image.example.test/b.jpg');
-assert.equal(VodDetails.parseTmdbId('movie', 'https://evil.example.test/movie/12'), '');
-assert.equal(VodDetails.parseTmdbId('movie', 'https://www.themoviedb.org/tv/12'), '', 'TMDB URL type must match');
-assert.equal(VodDetails.parseTmdbId('movie', '12abc'), '');
 assert.equal(VodDetails.parseImdbId('tt123'), '');
 assert.equal(VodDetails.parseImdbId('https://www.imdb.com/title/tt0111161/'), 'tt0111161');
 assert.equal(VodDetails.parseImdbId('https://evil.example.test/title/tt0111161/'), '');
@@ -169,12 +159,15 @@ assert.equal(runtime({ duration: 5400 }), '1h 30m', 'numeric duration in seconds
 assert.equal(runtime({}), '');
 assert.equal(VodDetails.normalize('movie', { name: 'Street Fighter' },
     { info: { duration_secs: '120', duration: '01:59:00', episode_run_time: 119 } }).runtimeSeconds, 7140);
-assert.equal(VodDetails.normalize('movie', { name: 'Listed', trailer: '_H5PUPpmFcY', tmdb: '1153576' }).trailerId, '_H5PUPpmFcY',
-    'catalogue rows can carry trailer and tmdb fields');
+assert.equal(VodDetails.normalize('movie', { name: 'Listed', trailer: '_H5PUPpmFcY' }).trailerId, '_H5PUPpmFcY',
+    'catalogue rows can carry a trailer');
 
 // Artwork goes through the image proxy, never straight to the provider.
 assert.deepEqual(VodDetails.imageCandidates('https://image.example.test/a.jpg'),
     ['/api/proxy/image?url=https%3A%2F%2Fimage.example.test%2Fa.jpg']);
 assert.deepEqual(VodDetails.imageCandidates('javascript:alert(1)'), []);
+assert.deepEqual(VodDetails.normalize('movie', { name: 'X', stream_icon: 'https://image.example.test/list.jpg' },
+    { info: { cover_big: 'https://other.example.test/big.jpg' } }).posters,
+    ['https://image.example.test/list.jpg', 'https://other.example.test/big.jpg'], 'catalogue artwork is preferred');
 
 console.log('Runtime tests passed.');
