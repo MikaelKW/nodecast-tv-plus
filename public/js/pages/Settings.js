@@ -851,7 +851,7 @@ class SettingsPage {
                     : '<span class="hint">Not enabled</span>';
                 const resetTwoFactorButton = user.twoFactorEnabled &&
                     user.id !== this.app.currentUser?.id &&
-                    !this.app.currentUser?.oidcId
+                    this.app.currentUser?.accountType !== 'sso'
                     ? `<button class="btn btn-sm btn-secondary" data-user-action="reset-two-factor" data-user-id="${escapeHtml(user.id)}">Reset 2FA</button>`
                     : '';
 
@@ -928,7 +928,7 @@ class SettingsPage {
         toggle.checked = state.required;
         toggle.disabled = false;
 
-        if (currentUser.oidcId) {
+        if (currentUser.accountType === 'sso') {
             toggle.disabled = true;
             status.textContent = 'Only local administrator accounts can change this setting.';
         } else if (state.required && !state.methodsAvailable) {

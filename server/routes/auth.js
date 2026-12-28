@@ -97,6 +97,8 @@ auth.setAccessPolicy(mfaRequirement.accessPolicy);
 async function ownAccount(user, session) {
     return {
         ...mfaOnboarding.toOwnAccount(user),
+        // An account linked to SSO that still has a password counts as local.
+        accountType: user.passwordHash ? 'local' : 'sso',
         mfaEnrollmentRequired: await mfaRequirement.isEnrollmentRequired(user, session)
     };
 }

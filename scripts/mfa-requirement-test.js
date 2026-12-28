@@ -343,6 +343,9 @@ async function testRequirement(secrets) {
         const linkedJar = await signIn(baseUrl, 'LinkedViewer', passwords.LinkedViewer);
         assert.equal(await enrollmentRequired(baseUrl, linkedJar), true, 'A password sign-in is not exempt because the account is linked.');
         await assertBlocked(baseUrl, linkedJar, '/api/settings');
+        const ownAccountType = async options => (await request(baseUrl, '/api/auth/me', options)).payload.accountType;
+        assert.equal(await ownAccountType({ jar: linkedJar }), 'local', 'A linked account with a password counts as local.');
+        assert.equal(await ownAccountType({ headers: ssoHeaders }), 'sso');
         assert.equal(await enrollmentRequired(baseUrl, new CookieJar(), linkedSsoHeaders), false, 'A sign-in through SSO is exempt.');
         await assertAllowed(baseUrl, new CookieJar(), '/api/settings', { headers: linkedSsoHeaders });
         assert.equal((await request(baseUrl, '/api/auth/2fa/status', { headers: linkedSsoHeaders })).payload.enrollmentRequired, false);
