@@ -91,7 +91,7 @@
         "passport-local": "^1.0.0",
         "passport-openidconnect": "^0.1.2",
         "qrcode": "^1.5.4",
-        "sax": "^1.6.1",
+        "sax": "^2.0.0",
         "xml2js": "^0.6.2"
     },
     "optionalDependencies": {
