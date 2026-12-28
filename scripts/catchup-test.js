@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const catchup = require('../server/services/catchup');
+const { cutAfterKeyframe } = require('../tests/fixtures/broadcast-recording');
 const { inputAnalysisArgs } = require('../server/services/ffmpegNetwork');
 const { buildRemuxArgs } = require('../server/services/remux');
 const { TranscodeSession } = require('../server/services/transcodeSession');
@@ -398,15 +399,7 @@ function recordingWithLateKeyframe() {
         '-c:a', 'aac', '-f', 'mpegts', 'pipe:1'
     ], { maxBuffer: 64 * 1024 * 1024 });
     assert.equal(encoded.status, 0, String(encoded.stderr));
-    // Start at the sixteenth video frame. FFmpeg writes the video as PID 0x100,
-    // and the payload start flag marks the first packet of each frame.
-    const starts = [];
-    for (let offset = 0; offset + 188 <= encoded.stdout.length; offset += 188) {
-        const header = encoded.stdout.readUInt16BE(offset + 1);
-        if ((header & 0x1fff) === 0x100 && (header & 0x4000)) starts.push(offset);
-    }
-    assert.ok(starts.length > 250, 'The fixture has twelve seconds of video.');
-    return { ffmpeg, recording: encoded.stdout.subarray(starts[15]) };
+    return { ffmpeg, recording: cutAfterKeyframe(encoded.stdout) };
 }
 
 function testRecordingAnalysis() {
@@ -443,6 +436,41 @@ function testRecordingAnalysis() {
     }
 }
 
+function testRecordingSessionArguments() {
+    const archiveUrl = 'http://provider.example/timeshift/user/secret/60/2026-07-01:18-30/42.ts';
+    // A provider ignores byte ranges and keeps the broadcast clock, so a
+    // position is read up to instead of sought in the input.
+    const args = new TranscodeSession(archiveUrl, { seekOffset: 30, videoMode: 'encode' }).buildFFmpegArgs();
+    assert.equal(args[args.indexOf('-ss') + 1], '30');
+    assert.ok(args.indexOf('-ss') > args.indexOf('-i'));
+    assert.ok(args.indexOf('-seekable') < args.indexOf('-i') && args.includes('-seekable'));
+    assert.equal(args.includes('-copyts'), false);
+    assert.equal(args[args.indexOf('-fps_mode') + 1], 'vfr');
+    const movie = new TranscodeSession('http://provider.example/movie/user/secret/42.mkv', { seekOffset: 30, videoMode: 'encode' });
+    assert.ok(movie.buildFFmpegArgs().indexOf('-ss') < movie.buildFFmpegArgs().indexOf('-i'));
+    assert.equal(movie.buildFFmpegArgs().includes('-fps_mode'), false);
+}
+
+async function testRecordingPlaylistReady() {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'nodecast-catchup-'));
+    try {
+        const session = new TranscodeSession('http://provider.example/timeshift/user/secret/60/2026-07-01:18-30/42.ts', {});
+        session.playlistPath = path.join(dir, 'stream.m3u8');
+        const write = (...lines) => fs.writeFile(session.playlistPath, ['#EXTM3U', ...lines].join('\n'));
+        // A first segment shorter than a second does not start playback yet.
+        await write('#EXTINF:0.940000,', 'seg0000.ts');
+        assert.equal(await session.isPlaylistReady(4), false);
+        // Rather than failing, a slow server starts with what it has.
+        assert.equal(await session.waitForPlaylist(300), true);
+        await write('#EXTINF:0.940000,', 'seg0000.ts', '#EXTINF:3.480000,', 'seg0001.ts');
+        assert.equal(await session.isPlaylistReady(4), true);
+        await write('#EXTINF:0.940000,', 'seg0000.ts', '#EXT-X-ENDLIST');
+        assert.equal(await session.isPlaylistReady(4), true);
+    } finally {
+        await fs.rm(dir, { recursive: true, force: true });
+    }
+}
+
 async function run() {
     testArchiveWindow();
     testProviderTime();
@@ -450,6 +478,8 @@ async function run() {
     testTimeshiftUrl();
     testArchiveListingStatus();
     testRecordingAnalysis();
+    testRecordingSessionArguments();
+    await testRecordingPlaylistReady();
     await testRoute();
     console.log('Catch-up tests passed.');
 }

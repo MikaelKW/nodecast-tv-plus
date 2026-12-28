@@ -500,28 +500,9 @@ test('a past programme plays from the provider archive and can be sought', async
     const endSeekStart = providerTime(new Date(programmeStart.getTime() + 59 * 60 * 1000));
     await expect.poll(async () => (await catchupRequests())
         .some(path => path.endsWith(`/1/${endSeekStart}/1501.ts`))).toBe(true);
-    // The final minute starts 59 seconds before the requested position. The
-    // fixture plays through the progressive remux, which cannot seek, so
-    // the stream starts at that minute.
+    // Playback starts at the final minute, which holds that position.
     await expect.poll(() => page.evaluate(() => window.app.pages.watch.getCurrentPlaybackTime()))
         .toBeGreaterThanOrEqual(3540);
-    // A seekable stream skips the lead-in even when it is most of the
-    // stream, unlike resuming a movie near its end.
-    expect(await page.evaluate(() => {
-        const watch = window.app.pages.watch;
-        const { video, sourceDuration } = watch;
-        const stream = { duration: 60, currentTime: 0, videoHeight: 0 };
-        watch.video = stream;
-        watch.resumeTime = 59;
-        try {
-            watch.onMetadataLoaded();
-        } finally {
-            watch.video = video;
-            watch.sourceDuration = sourceDuration;
-            watch.updateDurationDisplay();
-        }
-        return stream.currentTime;
-    })).toBe(59);
     await expect(page.locator('#watch-transcode-status')).not.toContainText('Seek unavailable');
 
     // A seek keeps the chosen quality limit, audio track and subtitles.
@@ -823,5 +804,82 @@ test('catch-up starts and seeks on a provider account limited to one stream', as
     expect(browserErrors).toEqual([]);
 
     await page.evaluate(() => window.app.player?.stop?.());
+    await removeSource(page, source.id);
+});
+
+test('a broadcast recording starts at its first picture and can be sought', async ({ page }) => {
+    const username = `catchup-broadcast-${crypto.randomBytes(8).toString('hex')}`;
+    const saveSettings = values => page.evaluate(async body => {
+        const response = await fetch('/api/settings', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body)
+        });
+        if (!response.ok) throw new Error(`Settings update failed: ${response.status}`);
+    }, values);
+    const position = () => page.evaluate(() => window.app.pages.watch.getCurrentPlaybackTime());
+    // Playing within the given minute, instead of only showing its position.
+    const expectPlayingFrom = async start => {
+        await expect.poll(() => page.evaluate(() => {
+            const { video, seekChanging } = window.app.pages.watch;
+            return !seekChanging && !video.paused && video.readyState >= 3 && video.videoWidth > 0;
+        })).toBe(true);
+        const before = await position();
+        expect(before).toBeGreaterThanOrEqual(start);
+        expect(before).toBeLessThan(start + 60);
+        await expect.poll(position).toBeGreaterThan(before + 1);
+    };
+
+    await signIn(page);
+    await saveSettings({ forceVideoTranscode: true });
+    const source = await addArchiveSource(page, username);
+    await page.reload();
+    await openGuideInThePast(page);
+    await page.evaluate(() => {
+        const { video } = window.app.pages.watch;
+        video.requestVideoFrameCallback((now, frame) => { window.__firstFrame = frame.mediaTime; });
+    });
+    await page.locator('.epg-program.catchup', { hasText: 'Archived Test Programme' }).click();
+    await page.locator('#modal-catchup-watch').click();
+    await expectPlayingFrom(0);
+    // The first keyframe comes more than four seconds into the recording. The
+    // picture must not stand still until then.
+    expect(await page.evaluate(() => window.__firstFrame)).toBeGreaterThan(4);
+
+    // Minutes count from the programme's start, which is a whole minute.
+    await page.evaluate(() => window.app.pages.watch.seekToContentTime(1225));
+    await expectPlayingFrom(1200);
+    // A short skip past the loaded part never lands before the current position.
+    await page.evaluate(() => {
+        const watch = window.app.pages.watch;
+        Object.defineProperty(watch.video, 'seekable', { configurable: true, value: { length: 0 } });
+        const skipped = watch.seekToContentTime(watch.getCurrentPlaybackTime() + 10);
+        delete watch.video.seekable;
+        return skipped;
+    });
+    await expectPlayingFrom(1260);
+
+    // Changing quality requests the recording again from the current minute.
+    const sessions = [];
+    await page.route('**/api/transcode/session', async route => {
+        sessions.push(route.request().postDataJSON());
+        await route.continue();
+    });
+    await page.evaluate(() => window.app.pages.watch.seekToContentTime(1800));
+    await expectPlayingFrom(1800);
+    const requestsBefore = (await catchupRequests()).length;
+    await page.evaluate(() => {
+        const watch = window.app.pages.watch;
+        // As if the recording has been playing for five minutes.
+        watch.getCurrentPlaybackTime = () => 2115;
+        const changed = watch.changePlaybackQuality('480p');
+        delete watch.getCurrentPlaybackTime;
+        return changed;
+    });
+    await expectPlayingFrom(2100);
+    expect(sessions.at(-1)).toMatchObject({ maxResolution: '480p', seekOffset: 0 });
+    expect((await catchupRequests()).length).toBeGreaterThan(requestsBefore);
+
+    await saveSettings({ forceVideoTranscode: false });
     await removeSource(page, source.id);
 });

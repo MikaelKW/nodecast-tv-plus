@@ -38,4 +38,4 @@ function inputAnalysisArgs(url, probeSize, analyzeDuration) {
     ];
 }
 
-module.exports = { HTTP_RECONNECT_ARGS, appendHttpReconnectArgs, inputAnalysisArgs };
+module.exports = { HTTP_RECONNECT_ARGS, appendHttpReconnectArgs, inputAnalysisArgs, isArchiveUrl };

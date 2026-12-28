@@ -19,7 +19,7 @@ const crypto = require('crypto');
 const EventEmitter = require('events');
 const hwDetect = require('./hwDetect');
 const { FFMPEG_PROTOCOL_WHITELIST, redactText, redactUrl, validateHttpUrl } = require('./urlSecurity');
-const { appendHttpReconnectArgs, inputAnalysisArgs } = require('./ffmpegNetwork');
+const { appendHttpReconnectArgs, inputAnalysisArgs, isArchiveUrl } = require('./ffmpegNetwork');
 const diagnosticEvents = require('./diagnosticEvents');
 
 // Session storage
@@ -363,7 +363,8 @@ class TranscodeSession extends EventEmitter {
         // byte ranges instead of reading and discarding everything from the
         // beginning. The non-seek path retains the provider-compatible setting
         // that avoids speculative Range/HEAD requests during ordinary startup.
-        if (this.options.seekOffset > 0) {
+        const archive = isArchiveUrl(this.url);
+        if (this.options.seekOffset > 0 && !archive) {
             // Video is frequently stream-copied while incompatible audio is
             // transcoded. Accurate input seeking discards the audio preroll but
             // cannot discard copied video packets, leaving the first HLS segment
@@ -378,6 +379,13 @@ class TranscodeSession extends EventEmitter {
         }
 
         args.push('-i', this.url);
+
+        // Provider recordings are sent from their start whatever byte range is
+        // requested, and keep the broadcast clock. Read up to the position
+        // instead, which also starts the output at that position.
+        if (this.options.seekOffset > 0 && archive) {
+            args.push('-ss', String(this.options.seekOffset));
+        }
 
         // Map streams
         args.push('-map', '0:v:0');
@@ -453,6 +461,13 @@ class TranscodeSession extends EventEmitter {
                 '-b:a', '192k',
                 '-af', `${panFilter},aresample=async=1`
             );
+        }
+
+        // A recording can start seconds before its first keyframe. Leave that
+        // part without video, which players skip, instead of filling it with
+        // copies of the first picture.
+        if (archive && videoMode === 'encode') {
+            args.push('-fps_mode', 'vfr');
         }
 
         // HLS output options
@@ -766,11 +781,15 @@ class TranscodeSession extends EventEmitter {
     /**
      * Check if playlist exists and is ready
      */
-    async isPlaylistReady() {
+    async isPlaylistReady(minimumSeconds = 0) {
         try {
             const content = await fs.readFile(this.playlistPath, 'utf8');
             // Check if playlist has at least one segment
-            return content.includes('.ts');
+            if (!content.includes('.ts')) return false;
+            if (minimumSeconds <= 0 || content.includes('#EXT-X-ENDLIST')) return true;
+            const seconds = Array.from(content.matchAll(/^#EXTINF:([\d.]+)/gm))
+                .reduce((total, match) => total + Number(match[1]), 0);
+            return seconds >= minimumSeconds;
         } catch {
             return false;
         }
@@ -781,8 +800,11 @@ class TranscodeSession extends EventEmitter {
      */
     async waitForPlaylist(timeoutMs = 10000) {
         const startTime = Date.now();
+        // The first segment of a recording can hold less than a second of
+        // video; wait for a full segment's worth so playback does not run dry.
+        const minimumSeconds = isArchiveUrl(this.url) ? SEGMENT_DURATION : 0;
         while (Date.now() - startTime < timeoutMs) {
-            if (await this.isPlaylistReady()) {
+            if (await this.isPlaylistReady(minimumSeconds)) {
                 return true;
             }
             if (this.status === 'error' || this.status === 'stopped') {
@@ -790,12 +812,17 @@ class TranscodeSession extends EventEmitter {
             }
             await new Promise(resolve => setTimeout(resolve, 200));
         }
-        return false;
+        return minimumSeconds > 0 && this.isPlaylistReady();
     }
 
     async resolveMediaStartTime() {
         if (!(this.options.seekOffset > 0)) {
             this.mediaStartTime = 0;
+            return this.mediaStartTime;
+        }
+        // Recordings are read up to the position, so the output starts there.
+        if (isArchiveUrl(this.url)) {
+            this.mediaStartTime = Number(this.options.seekOffset);
             return this.mediaStartTime;
         }
 

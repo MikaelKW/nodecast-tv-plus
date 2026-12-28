@@ -5,6 +5,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { resolveFFmpegPath } = require('../../server/services/ffmpegBinary');
+const { cutAfterKeyframe } = require('./broadcast-recording');
 
 const projectRoot = path.resolve(__dirname, '..', '..');
 // Use a process-specific directory so repeated local/CI runs can never race
@@ -14,6 +15,7 @@ const dataDir = path.join(testRoot, 'data');
 const cacheDir = path.join(testRoot, 'cache');
 const mediaPath = path.join(testRoot, 'sample.mp4');
 const remuxMediaPath = path.join(testRoot, 'sample.ts');
+const broadcastMediaPath = path.join(testRoot, 'broadcast.ts');
 const multiTrackMediaPath = path.join(testRoot, 'multi-track.mkv');
 const recoverableHlsDir = path.join(testRoot, 'recoverable-hls');
 const appPort = Number(process.env.NODECAST_TEST_APP_PORT || 3210);
@@ -182,6 +184,30 @@ function sendSingleStream(req, res, username, filePath, contentType) {
     res.on('close', () => clearInterval(timer));
 }
 
+// Accounts named catchup-broadcast-* model recordings cut from a broadcast:
+// they start between two keyframes, keep the broadcast clock, and are sent
+// from the start whatever byte range is requested. The first
+// twelve seconds arrive at once and the rest at twice playing speed.
+function isBroadcastAccount(username) {
+    return typeof username === 'string' && username.startsWith('catchup-broadcast-');
+}
+
+function sendBroadcastRecording(res) {
+    res.writeHead(200, { 'Content-Type': 'video/mp2t', 'Access-Control-Allow-Origin': '*' });
+    const data = fs.readFileSync(broadcastMediaPath);
+    const chunkSize = Math.ceil(data.length / 90 * 2 / 10);
+    let offset = chunkSize * 60;
+    res.write(data.subarray(0, offset));
+    const timer = setInterval(() => {
+        res.write(data.subarray(offset, offset + chunkSize));
+        offset += chunkSize;
+        if (offset < data.length) return;
+        clearInterval(timer);
+        res.end();
+    }, 100);
+    res.on('close', () => clearInterval(timer));
+}
+
 // One archived programme that ended twenty minutes ago and one upcoming.
 function catchupGuideXml() {
     const minute = 60 * 1000;
@@ -234,6 +260,20 @@ function generateMedia() {
     if (remuxResult.status !== 0) {
         throw new Error(`Unable to generate remux test media: ${remuxResult.stderr || 'FFmpeg failed'}`);
     }
+
+    const broadcastResult = spawnSync(ffmpegPath, [
+        '-hide_banner', '-loglevel', 'error',
+        '-f', 'lavfi', '-i', 'testsrc=size=640x360:rate=25,negate=enable=gte(mod(t\\,12)\\,6)',
+        '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000',
+        '-t', '90',
+        '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
+        '-g', '125', '-keyint_min', '125', '-sc_threshold', '0',
+        '-c:a', 'aac', '-output_ts_offset', '1495', '-f', 'mpegts', 'pipe:1'
+    ], { maxBuffer: 256 * 1024 * 1024 });
+    if (broadcastResult.status !== 0) {
+        throw new Error(`Unable to generate broadcast test media: ${broadcastResult.stderr || 'FFmpeg failed'}`);
+    }
+    fs.writeFileSync(broadcastMediaPath, cutAfterKeyframe(broadcastResult.stdout));
 
     const englishSubtitles = path.join(testRoot, 'english.srt');
     const norwegianSubtitles = path.join(testRoot, 'norwegian.srt');
@@ -545,6 +585,7 @@ async function start() {
             catchupRequests.push(decodeURIComponent(pathname.slice('/xtream'.length)));
             const username = decodeURIComponent(pathname.split('/')[3] || '');
             if (isSingleStreamAccount(username)) return sendSingleStream(req, res, username, remuxMediaPath, 'video/mp2t');
+            if (isBroadcastAccount(username)) return sendBroadcastRecording(res);
             return sendFile(req, res, remuxMediaPath, 'video/mp2t');
         }
         if (pathname === '/catchup-requests') {

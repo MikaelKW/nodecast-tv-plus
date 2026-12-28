@@ -890,7 +890,7 @@ class WatchPage {
         }
 
         this.qualityChanging = true;
-        const resumeAt = this.getStreamPlaybackTime();
+        const resumeAt = this.getCurrentPlaybackTime();
         try {
             this.stopHistoryTracking();
             this.saveProgress();
@@ -904,7 +904,8 @@ class WatchPage {
             this.video.removeAttribute('src');
             this.video.load();
             this.currentStreamInfo = null;
-            this.resumeTime = resumeAt;
+            await this.resumeSourceAt(resumeAt);
+            this.assertPlaybackRequestCurrent(operationPlayId);
             if (value !== 'auto') {
                 await new Promise(resolve => setTimeout(resolve, 900));
                 this.assertPlaybackRequestCurrent(operationPlayId);
@@ -919,8 +920,8 @@ class WatchPage {
             console.warn('[WatchPage] Quality change failed; restoring the previous stream:', err.message);
             this.playbackQuality = previousQuality;
             this.updateQualityMenu();
-            this.resumeTime = resumeAt;
             const restorePlayId = this._diagnosticPlayId;
+            await this.resumeSourceAt(resumeAt);
             await new Promise(resolve => setTimeout(resolve, 900));
             this.assertPlaybackRequestCurrent(restorePlayId);
             await this.loadVideo(this.sourceUrl, {
@@ -1401,7 +1402,9 @@ class WatchPage {
         });
 
         this.hls.on(Hls.Events.BUFFER_APPENDED, (event, data) => {
-            if (activeHls !== this.hls || this.subtitleMediaTimeOffsetResolved) return;
+            if (activeHls !== this.hls) return;
+            this.skipToFirstPicture();
+            if (this.subtitleMediaTimeOffsetResolved) return;
             const fragment = data?.frag;
             const playlistTime = Number(fragment?.start);
             const mediaTime = Number(fragment?.elementaryStreams?.video?.startPTS);
@@ -1887,10 +1890,8 @@ class WatchPage {
         // Handle resumption
         if (this.resumeTime > 0 && this.video) {
             const duration = this.video.duration;
-            // Only resume if not near the end (95%). Catch-up is not resumed:
-            // its offset skips the lead-in of a minute-aligned recording and
-            // always applies, also near the end of the programme.
-            if (!duration || this.catchup || this.resumeTime < duration * 0.95) {
+            // Only resume if not near the end (95%)
+            if (!duration || this.resumeTime < duration * 0.95) {
                 console.log(`[WatchPage] Resuming at ${this.resumeTime}s`);
                 this.video.currentTime = this.resumeTime;
             }
@@ -2630,7 +2631,7 @@ class WatchPage {
         const previousIndex = this.selectedAudioTrackIndex;
         const previousExplicit = this.audioSelectionExplicit;
         const operationPlayId = this._diagnosticPlayId;
-        const resumeAt = this.getStreamPlaybackTime();
+        const resumeAt = this.getCurrentPlaybackTime();
         const streamInfo = this.currentStreamInfo ? { ...this.currentStreamInfo } : {};
         this.audioTrackChanging = true;
         this.selectedAudioTrackIndex = Number(index);
@@ -2650,7 +2651,7 @@ class WatchPage {
             this.video.pause();
             this.video.removeAttribute('src');
             this.video.load();
-            this.resumeTime = resumeAt;
+            await this.resumeSourceAt(resumeAt);
             await new Promise(resolve => setTimeout(resolve, 250));
             this.assertPlaybackRequestCurrent(operationPlayId);
             await this.startSelectedAudioPlayback(streamInfo, operationPlayId);
@@ -2659,8 +2660,8 @@ class WatchPage {
             console.warn('[WatchPage] Audio track switch failed; restoring previous playback:', error.message);
             this.selectedAudioTrackIndex = previousIndex;
             this.audioSelectionExplicit = previousExplicit;
-            this.resumeTime = resumeAt;
             const restorePlayId = this._diagnosticPlayId;
+            await this.resumeSourceAt(resumeAt);
             await new Promise(resolve => setTimeout(resolve, 500));
             this.assertPlaybackRequestCurrent(restorePlayId);
             await this.loadVideo(this.sourceUrl, { skipStop: true });
@@ -3291,10 +3292,10 @@ class WatchPage {
                 sourceId: channel.sourceId,
                 containerExtension: 'ts',
                 durationSeconds: (programmeStop - programmeStart) / 1000,
-                // Providers address whole minutes, so the stream can begin
-                // shortly before the requested position.
+                // Providers address whole minutes and cannot seek within a
+                // recording, so playback begins at the minute that holds the
+                // requested position.
                 catchupStreamOffset: (providerStart - programmeStart) / 1000,
-                resumeTime: Math.max(0, (requestedStart - providerStart) / 1000),
                 returnPage: returnPage || this.catchup?.returnPage || 'guide',
                 catchup: { channel, programme, returnPage: returnPage || this.catchup?.returnPage || 'guide' }
             }
@@ -3334,6 +3335,51 @@ class WatchPage {
             if (!isCurrent()) return;
             await release();
         }
+    }
+
+    /**
+     * A recording can start seconds before its first keyframe, and the
+     * browser waits at the empty start of the stream. Begin at the picture.
+     */
+    skipToFirstPicture() {
+        const { video } = this;
+        if (!this.catchup || !video?.buffered.length) return;
+        const start = video.buffered.start(0);
+        if (video.currentTime < start && video.readyState < 2) video.currentTime = start;
+    }
+
+    /**
+     * Continue the current source at a content position when its stream is
+     * restarted. A recording is requested again from that position.
+     */
+    async resumeSourceAt(position) {
+        this.resumeTime = Math.max(0, position - this.catchupStreamOffset);
+        if (!this.catchup || this.resumeTime === 0) return;
+        const { channel, programme } = this.catchup;
+        const playId = this._diagnosticPlayId;
+        try {
+            const { url, content } = await this.prepareCatchup(channel, programme, { offset: position });
+            if (this._diagnosticPlayId !== playId) return;
+            this.sourceUrl = url;
+            this.catchupStreamOffset = content.catchupStreamOffset;
+            this.resumeTime = 0;
+        } catch (error) {
+            // The server can still read the current recording up to there.
+            console.warn('[WatchPage] Could not request the recording again:', error.message);
+        }
+    }
+
+    /**
+     * Playback starts on whole minutes. A short skip forward must not land
+     * before the current position, so it moves on to the next minute.
+     */
+    catchupSeekTarget(target, limit) {
+        const minute = 60;
+        const start = Date.parse(this.catchup.programme.start) / 1000;
+        const current = this.getCurrentPlaybackTime();
+        const begin = Math.floor((start + target) / minute) * minute - start;
+        if (target <= current || begin > current) return target;
+        return begin + minute <= limit ? begin + minute : target;
     }
 
     async playCatchup(channel, programme, options = {}) {
@@ -3393,7 +3439,9 @@ class WatchPage {
         try {
             let prepared;
             try {
-                prepared = await this.prepareCatchup(channel, programme, { offset: target });
+                prepared = await this.prepareCatchup(channel, programme, {
+                    offset: this.catchupSeekTarget(target, limit)
+                });
             } catch (error) {
                 if (superseded()) {
                     // Cancelled before anything changed: the current stream
