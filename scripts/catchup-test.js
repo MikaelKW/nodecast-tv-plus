@@ -389,7 +389,6 @@ async function testRoute() {
  */
 function recordingWithLateKeyframe() {
     const ffmpeg = require('ffmpeg-static');
-    const ffprobe = require('@ffprobe-installer/ffprobe').path;
     const encoded = spawnSync(ffmpeg, [
         '-v', 'error',
         '-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=25:duration=12',
@@ -399,14 +398,15 @@ function recordingWithLateKeyframe() {
         '-c:a', 'aac', '-f', 'mpegts', 'pipe:1'
     ], { maxBuffer: 64 * 1024 * 1024 });
     assert.equal(encoded.status, 0, String(encoded.stderr));
-    const packets = spawnSync(ffprobe, [
-        '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'packet=pos', '-of', 'csv=p=0', 'pipe:0'
-    ], { input: encoded.stdout, encoding: 'utf8' });
-    // Older ffprobe versions print empty lines between packets.
-    const positions = packets.stdout.split(/\r?\n/).map(line => Number.parseInt(line, 10)).filter(Number.isFinite);
-    const position = positions[15];
-    assert.ok(position > 0, 'The fixture has a packet to start from.');
-    return { ffprobe, recording: encoded.stdout.subarray(position - (position % 188)) };
+    // Start at the sixteenth video frame. FFmpeg writes the video as PID 0x100,
+    // and the payload start flag marks the first packet of each frame.
+    const starts = [];
+    for (let offset = 0; offset + 188 <= encoded.stdout.length; offset += 188) {
+        const header = encoded.stdout.readUInt16BE(offset + 1);
+        if ((header & 0x1fff) === 0x100 && (header & 0x4000)) starts.push(offset);
+    }
+    assert.ok(starts.length > 250, 'The fixture has twelve seconds of video.');
+    return { ffmpeg, recording: encoded.stdout.subarray(starts[15]) };
 }
 
 function testRecordingAnalysis() {
@@ -419,11 +419,14 @@ function testRecordingAnalysis() {
     assert.deepEqual(inputAnalysisArgs('http://provider.example/live/timeshift-channel.ts', 2000000, 3000000),
         ['-probesize', '2000000', '-analyzeduration', '3000000']);
 
-    const { ffprobe, recording } = recordingWithLateKeyframe();
-    const videoSize = limits => spawnSync(ffprobe, [
-        '-v', 'error', ...limits, '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', 'pipe:0'
-    ], { input: recording, encoding: 'utf8' }).stdout.trim().split(/\r?\n/)[0];
-    assert.notEqual(videoSize(inputAnalysisArgs(liveUrl, 2000000, 3000000)), '320,180', 'The fixture needs more than the ordinary limits.');
+    const { ffmpeg, recording } = recordingWithLateKeyframe();
+    const videoSize = limits => {
+        const { stderr } = spawnSync(ffmpeg, [
+            '-hide_banner', ...limits, '-i', 'pipe:0', '-map', '0:v:0', '-c', 'copy', '-frames:v', '1', '-f', 'null', '-'
+        ], { input: recording, encoding: 'utf8' });
+        return stderr.match(/Stream #0:0.*Video:.*?\b(\d+x\d+)\b/)?.[1] || null;
+    };
+    assert.equal(videoSize(inputAnalysisArgs(liveUrl, 2000000, 3000000)), null, 'The fixture needs more than the ordinary limits.');
 
     // Every playback path finds the video, not only managed sessions.
     const limitsIn = args => {
@@ -436,7 +439,7 @@ function testRecordingAnalysis() {
         buildRemuxArgs({ url: archiveUrl, userAgent: 'test' }),
         inputAnalysisArgs(archiveUrl, 2000000, 3000000)
     ]) {
-        assert.equal(videoSize(limitsIn(args)), '320,180');
+        assert.equal(videoSize(limitsIn(args)), '320x180');
     }
 }
 
