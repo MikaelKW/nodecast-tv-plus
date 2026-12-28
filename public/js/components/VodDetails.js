@@ -53,7 +53,9 @@
             if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
             // Some providers return a bare image host/path prefix without a file.
             if (/\/t\/p\/[^/]+\/?$/.test(url.pathname)) return '';
-            return url.href;
+            // Keep the provider's spelling: the image proxy matches catalogue
+            // artwork on the exact address.
+            return trimmed;
         } catch {
             return '';
         }

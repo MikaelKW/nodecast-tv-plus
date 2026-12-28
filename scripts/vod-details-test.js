@@ -127,6 +127,8 @@ for (const unsafe of [
 ]) {
     assert.equal(VodDetails.safeImageUrl(unsafe), '', `Expected ${unsafe} to be rejected`);
 }
+assert.equal(VodDetails.safeImageUrl('HTTP://Image.example.test/a%20b.jpg'), 'HTTP://Image.example.test/a%20b.jpg',
+    'the address is not rewritten');
 assert.equal(VodDetails.safeImageUrl([' ', 'https://image.example.test/b.jpg']), 'https://image.example.test/b.jpg');
 assert.equal(VodDetails.parseImdbId('tt123'), '');
 assert.equal(VodDetails.parseImdbId('https://www.imdb.com/title/tt0111161/'), 'tt0111161');
