@@ -4,6 +4,8 @@ The sign-in page shows “Server is starting. Please wait.” while required loc
 
 Saved usable catalogues are available after local preparation, even if a later refresh failed or was interrupted. Ordinary background refreshes do not block sign-in. Guide-only sources and the optional Xtream programme-guide download are not conditions for sign-in readiness.
 
+With scheduled refresh enabled, restarting can reuse a non-empty M3U catalogue if its latest import completed successfully within the refresh interval and the source connection has not changed. Its next refresh is still due at the original time, based on the saved import, not the restart. Stale, missing, interrupted and failed imports still refresh at startup. Manual refresh does not skip fresh catalogues. This does not change startup refreshes for Xtream, guide-only sources or manual-only mode.
+
 ## Waiting and background imports
 
 The initial waiting period is limited to five minutes. When that limit expires, sign-in becomes available and a healthy import continues under its existing synchronization lock. A first import that stops making progress for 30 seconds is stopped. Network reads and database batches count as progress. These limits do not impose a minimum startup delay.
