@@ -719,6 +719,11 @@ class TranscodeSession extends EventEmitter {
             '-level', '4.1',
             '-pix_fmt', 'yuv420p'      // Force 8-bit output for compatibility (fixes 10-bit input errors)
         );
+
+        if (this.options.livePlayback === true) {
+            // Let HLS close the first segment on schedule even on low-frame-rate feeds.
+            args.push('-force_key_frames', `expr:gte(t,n_forced*${SEGMENT_DURATION})`);
+        }
     }
 
     /**
