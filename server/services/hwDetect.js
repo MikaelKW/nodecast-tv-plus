@@ -9,13 +9,26 @@
  * Results are cached at startup and exposed via API.
  */
 
-const { execSync, exec } = require('child_process');
-const fs = require('fs');
+const { execFile } = require('node:child_process');
+const fs = require('node:fs/promises');
 const os = require('os');
 const path = require('path');
 
 // Cache detection results
 let hwCapabilities = null;
+let pendingDetection = null;
+
+function queryDevice(binary, args) {
+    return new Promise((resolve, reject) => {
+        execFile(binary, args, {
+            timeout: 5000, maxBuffer: 128 * 1024, encoding: 'utf8', windowsHide: true
+        }, (error, stdout) => error ? reject(error) : resolve(stdout));
+    });
+}
+
+function queryVideoControllers() {
+    return queryDevice('wmic', ['path', 'win32_VideoController', 'get', 'name']);
+}
 
 /**
  * NVIDIA GPU compute capability requirements for codec support
@@ -34,21 +47,23 @@ const INTEL_PCI_VENDOR_ID = '0x8086';
  * Linux exposes the PCI vendor ID for each render node through sysfs, which
  * is available in containers when the corresponding /dev/dri node is mapped.
  */
-function findIntelRenderDevice({
+async function findIntelRenderDevice({
     drmRoot = '/sys/class/drm',
     deviceRoot = '/dev/dri'
 } = {}) {
     try {
-        const renderNodes = fs.readdirSync(drmRoot)
-            .filter(entry => /^renderD\d+$/.test(entry));
+        const renderNodes = (await fs.readdir(drmRoot)).filter(entry => /^renderD\d+$/.test(entry));
 
         for (const renderNode of renderNodes) {
             const devicePath = path.join(deviceRoot, renderNode);
-            if (!fs.existsSync(devicePath)) continue;
-
-            const vendorPath = path.join(drmRoot, renderNode, 'device', 'vendor');
-            const vendorId = fs.readFileSync(vendorPath, 'utf8').trim().toLowerCase();
-            if (vendorId === INTEL_PCI_VENDOR_ID) return devicePath;
+            try {
+                await fs.access(devicePath);
+                const vendorPath = path.join(drmRoot, renderNode, 'device', 'vendor');
+                const vendorId = (await fs.readFile(vendorPath, 'utf8')).trim().toLowerCase();
+                if (vendorId === INTEL_PCI_VENDOR_ID) return devicePath;
+            } catch {
+                // Unmapped or unreadable render nodes do not rule out another device.
+            }
         }
     } catch {
         // Missing or unreadable sysfs data means QSV cannot be confirmed.
@@ -63,10 +78,7 @@ function findIntelRenderDevice({
 async function detectNvidia() {
     try {
         // Query GPU info via nvidia-smi
-        const result = execSync(
-            'nvidia-smi --query-gpu=name,compute_cap --format=csv,noheader',
-            { timeout: 5000, encoding: 'utf-8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }
-        );
+        const result = await queryDevice('nvidia-smi', ['--query-gpu=name,compute_cap', '--format=csv,noheader']);
 
         const lines = result.trim().split('\n');
         if (lines.length === 0 || !lines[0]) {
@@ -119,19 +131,13 @@ async function detectVAAPI() {
 
     try {
         // Check for render nodes
-        const result = execSync('ls /dev/dri/renderD* 2>/dev/null', {
-            timeout: 2000,
-            encoding: 'utf-8',
-            shell: true
-        });
-
-        const devices = result.trim().split('\n').filter(d => d);
+        const devices = (await fs.readdir('/dev/dri')).filter(entry => /^renderD\d+$/.test(entry)).sort();
         if (devices.length === 0) {
             return { available: false, reason: 'No render devices found' };
         }
 
         // Use first available device
-        const device = devices[0];
+        const device = `/dev/dri/${devices[0]}`;
         console.log(`[HwDetect] VAAPI device found: ${device}`);
 
         return {
@@ -150,21 +156,18 @@ async function detectVAAPI() {
  * Detect Intel QuickSync support
  * Checks if FFmpeg can use QSV
  */
-async function detectQuickSync() {
+async function detectQuickSync(videoControllers) {
     try {
         // Check if Intel GPU exists
         let hasIntelGpu = false;
 
         if (os.platform() === 'win32') {
             // Windows: Check via WMIC
-            const result = execSync(
-                'wmic path win32_VideoController get name',
-                { timeout: 5000, encoding: 'utf-8', windowsHide: true }
-            );
+            const result = await (videoControllers ?? queryVideoControllers());
             hasIntelGpu = result.toLowerCase().includes('intel');
         } else if (os.platform() === 'linux') {
             // Linux/container: inspect the mapped DRM render node through sysfs.
-            hasIntelGpu = Boolean(findIntelRenderDevice());
+            hasIntelGpu = Boolean(await findIntelRenderDevice());
         }
 
         if (!hasIntelGpu) {
@@ -188,7 +191,7 @@ async function detectQuickSync() {
  * Detect AMD AMF support (Windows only)
  * Linux AMD uses VAAPI (detected separately)
  */
-async function detectAMF() {
+async function detectAMF(videoControllers) {
     if (os.platform() !== 'win32') {
         // On Linux, AMD GPUs use VAAPI which is detected separately
         return { available: false, reason: 'AMF is Windows-only (Linux uses VAAPI)' };
@@ -196,10 +199,7 @@ async function detectAMF() {
 
     try {
         // Windows: Check via WMIC for AMD/Radeon
-        const result = execSync(
-            'wmic path win32_VideoController get name',
-            { timeout: 5000, encoding: 'utf-8', windowsHide: true }
-        );
+        const result = await (videoControllers ?? queryVideoControllers());
 
         const lowerResult = result.toLowerCase();
         const hasAmdGpu = lowerResult.includes('amd') || lowerResult.includes('radeon');
@@ -237,18 +237,24 @@ async function detectAMF() {
  * Detect all hardware capabilities
  * Results are cached for performance
  */
-async function detect() {
-    if (hwCapabilities !== null) {
-        return hwCapabilities;
-    }
+function detect() {
+    if (pendingDetection) return pendingDetection;
+    if (hwCapabilities !== null) return Promise.resolve(hwCapabilities);
+    pendingDetection = probeHardware().finally(() => {
+        pendingDetection = null;
+    });
+    return pendingDetection;
+}
 
+async function probeHardware() {
     console.log('[HwDetect] Probing hardware acceleration capabilities...');
 
+    const videoControllers = os.platform() === 'win32' ? queryVideoControllers() : undefined;
     const [nvidia, vaapi, qsv, amf] = await Promise.all([
         detectNvidia(),
         detectVAAPI(),
-        detectQuickSync(),
-        detectAMF()
+        detectQuickSync(videoControllers),
+        detectAMF(videoControllers)
     ]);
 
     // Determine recommended encoder (priority: NVENC > AMF > QSV > VAAPI > Software)
@@ -288,7 +294,7 @@ function getCapabilities() {
 /**
  * Force re-detection (clears cache)
  */
-async function refresh() {
+function refresh() {
     hwCapabilities = null;
     return detect();
 }

@@ -344,15 +344,20 @@ server = app.listen(PORT, async () => {
         console.error('[Security] The media tool network checkpoint could not start:', error.code || error.message);
     });
     applicationReady = true;
-    await startupReadiness.initialize(syncService, {
-        disableBackgroundJobs: process.env.NODECAST_DISABLE_BACKGROUND_JOBS === 'true'
-    });
+    const disableBackgroundJobs = process.env.NODECAST_DISABLE_BACKGROUND_JOBS === 'true';
+    if (!disableBackgroundJobs) {
+        // Startup sync and playback can proceed while hardware detection runs.
+        void require('./services/hwDetect').detect().catch(err => {
+            console.warn('Hardware detection failed:', err.message);
+        });
+    }
+    await startupReadiness.initialize(syncService, { disableBackgroundJobs });
 
     // Apply the sign-in log retention at startup and hourly afterwards.
     require('./services/authAudit').startMaintenance();
 
     // Test environments run explicit syncs and should not start persistent background work.
-    if (process.env.NODECAST_DISABLE_BACKGROUND_JOBS === 'true') {
+    if (disableBackgroundJobs) {
         console.log('[Test] Background sync and hardware detection disabled');
         return;
     }
@@ -363,13 +368,5 @@ server = app.listen(PORT, async () => {
     Promise.resolve(startupReadiness.backgroundSync).then(async () => {
         // Start the server-side sync timer after initial sync
         await syncService.startSyncTimer().catch(console.error);
-
-        // Detect hardware acceleration capabilities
-        try {
-            const hwDetect = require('./services/hwDetect');
-            await hwDetect.detect();
-        } catch (err) {
-            console.warn('Hardware detection failed:', err.message);
-        }
     }).catch(err => console.warn('[Startup] Background initialization failed:', err.code || 'background_error'));
 });
