@@ -11,6 +11,8 @@ const scripts = [
     'htmlEscape.js',
     'basePath.js',
     'icons.js',
+    'components/VodDuration.js',
+    'components/VodDetails.js',
     'pages/HomePage.js',
     'pages/MoviesPage.js',
     'pages/SeriesPage.js',
@@ -80,15 +82,33 @@ test('Movies and Series grids and episode lists show values as text', async ({ p
         }
     }, SAMPLE);
     await page.evaluate(async value => {
-        window.API = { proxy: { xtream: { seriesInfo: async () => ({ episodes: { [value]: [{ id: value, container_extension: value, episode_num: value, title: value, duration: value }] } }) } } };
-        const series = Object.create(SeriesPage.prototype);
+        const info = {
+            name: value, o_name: `${value} original`, plot: value, cast: value, director: value, genre: value,
+            country: value, releasedate: value, mpaa_rating: value, cover_big: value, backdrop_path: [value],
+            imdb_id: value, tmdb_id: value, youtube_trailer: value
+        };
+        window.API = {
+            proxy: {
+                xtream: {
+                    seriesInfo: async () => ({ info, episodes: { [value]: [{ id: value, container_extension: value, episode_num: value, title: value, duration: value, info: { plot: value, movie_image: value } }] } }),
+                    vodInfo: async () => ({ info })
+                }
+            }
+        };
         const views = document.getElementById('views');
         const element = tag => views.appendChild(document.createElement(tag));
+        const series = Object.create(SeriesPage.prototype);
         Object.assign(series, {
             container: element('div'), detailsPanel: element('div'), seasonsContainer: element('div'),
-            detailsPoster: element('img'), detailsTitle: element('h2'), detailsPlot: element('p')
+            detailsSummary: element('div'), detailsLoadId: 0, favoriteIds: new Set()
         });
         await series.showSeriesDetails({ series_id: value, sourceId: value, name: value, cover: 'img/placeholder.png', plot: value });
+        const movies = Object.create(MoviesPage.prototype);
+        Object.assign(movies, {
+            container: element('div'), detailsPanel: element('div'), detailsSummary: element('div'),
+            detailsLoadId: 0, favoriteIds: new Set()
+        });
+        await movies.showMovieDetails({ stream_id: value, sourceId: value, name: value, stream_icon: value, plot: value, rating: value });
     }, SAMPLE);
     await expectShownAsText(page, 'Movies and Series');
 });

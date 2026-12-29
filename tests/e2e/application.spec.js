@@ -1185,7 +1185,8 @@ test('setup, source import, EPG, navigation, and playback work together', async 
     await expect(seriesDetails).toHaveAttribute('aria-hidden', 'false');
     await expect(page.locator('#series-title')).toHaveText('Controlled Safari Series');
     await expect(page.locator('#series-plot')).toContainText('Safari layout testing');
-    await expect(page.locator('.season-name')).toHaveText('Season 1 (2 episodes)');
+    await expect(page.locator('.season-tab .season-name')).toHaveText('Season 1');
+    await expect(page.locator('.season-tab .season-count')).toHaveAttribute('aria-label', '2 episodes');
     await expect(page.locator('.episode-item')).toHaveCount(2);
 
     // Real iOS Safari can fail to lay out an absolutely positioned child of

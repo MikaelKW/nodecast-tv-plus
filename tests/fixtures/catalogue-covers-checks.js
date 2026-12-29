@@ -24,11 +24,12 @@ for (const base of ['', '/nodecast']) {
             }
             return route.fulfill({ contentType: 'text/html', body: `<!doctype html><body>
                 <div id="movies"></div><div id="series"></div><div id="home"></div>
-                <div id="details"><img id="poster"><h2 id="title"></h2><p id="plot"></p><div id="seasons"></div></div>
+                <div id="details"><div id="summary"></div><div id="seasons"></div></div>
                 </body>` });
         });
         await page.goto(`https://catalogue.test${base}/covers-harness`);
-        for (const file of ['basePath.js', 'htmlEscape.js', 'icons.js', 'pages/MoviesPage.js', 'pages/SeriesPage.js', 'pages/HomePage.js']) {
+        for (const file of ['basePath.js', 'htmlEscape.js', 'icons.js', 'components/VodDuration.js', 'components/VodDetails.js',
+            'pages/MoviesPage.js', 'pages/SeriesPage.js', 'pages/HomePage.js']) {
             await page.addScriptTag({ url: `https://catalogue.test${base}/js/${file}` });
         }
 
@@ -54,9 +55,8 @@ for (const base of ['', '/nodecast']) {
                 const controller = make(SeriesPage, seriesGrid, { filteredSeries: [series] });
                 controller.renderNextBatch();
                 Object.assign(controller, {
-                    detailsPanel: document.getElementById('details'), detailsPoster: document.getElementById('poster'),
-                    detailsTitle: document.getElementById('title'), detailsPlot: document.getElementById('plot'),
-                    seasonsContainer: document.getElementById('seasons')
+                    detailsPanel: document.getElementById('details'), detailsSummary: document.getElementById('summary'),
+                    seasonsContainer: document.getElementById('seasons'), detailsLoadId: 0
                 });
                 window.API = { proxy: { xtream: { seriesInfo: async () => ({ episodes: {} }) } } };
                 await controller.showSeriesDetails(series);
@@ -68,7 +68,7 @@ for (const base of ['', '/nodecast']) {
                 return {
                     sources: [...document.querySelectorAll('img')].map(img => img.getAttribute('src')),
                     lazy: movies.querySelector('img').loading,
-                    favourites, title: document.getElementById('title').textContent,
+                    favourites, title: document.querySelector('.vod-details-title').textContent,
                     base: NodeCastUrl.basePath
                 };
             }, artwork);
