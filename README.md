@@ -122,7 +122,7 @@ See [configuration loading](docs/CONFIGURATION.md) for environment/file preceden
 If OpenSSL is unavailable, this command creates `.env` with three independent random secrets:
 
 ```bash
-docker run --rm node:20-alpine node -e "const c=require('crypto'); console.log('NODE_ENV=production'); for (const n of ['JWT_SECRET','SESSION_SECRET','TOTP_ENCRYPTION_KEY']) console.log(n+'='+c.randomBytes(48).toString('hex'))" > .env
+docker run --rm node:24-alpine node -e "const c=require('crypto'); console.log('NODE_ENV=production'); for (const n of ['JWT_SECRET','SESSION_SECRET','TOTP_ENCRYPTION_KEY']) console.log(n+'='+c.randomBytes(48).toString('hex'))" > .env
 chmod 600 .env
 ```
 
@@ -607,7 +607,13 @@ Do not remove or replace the `/app/data` volume while troubleshooting. Make a ba
 
 The normal Docker installation above uses a published image and does **not** build source code locally.
 
-Source development requires Node.js 18 or newer; Node.js 20 is recommended.
+Installing or running from source requires Node.js 22 or newer. Node.js 24 is recommended for new source installations. Existing source installations on Node.js 20 or earlier need to upgrade Node.js before upgrading Plus. The official Docker images already include Node.js 24.
+
+On Linux, source installs using npm older than 11.16 also require Python 3, make and a C++ compiler. This includes npm 10 bundled with Node.js 22 and older npm 11 versions bundled with earlier Node.js 24 releases. For example, Debian and Ubuntu provide these tools with `sudo apt-get install python3 make g++`. These npm versions ignore the install-script policy and run an inferred native build for SQLite, even though the package includes its binding. npm 11.16 and newer skip that unnecessary build through the policy in `package.json`. These source-install requirements do not apply when using the published Docker images.
+
+On a Node.js version supported by npm 11, upgrading npm with `npm install -g npm@11` is an alternative to installing build tools. This route was tested on Node.js 22.24 with npm 11.21.3. The `npm@11` selector keeps this alternative on npm 11 rather than installing a newer major version.
+
+After installing source dependencies, `node scripts/source-install-check.js` verifies a SQLite query and runs both bundled media tools, including generating and probing a short synthetic audio file. Source installs allow the bundled FFmpeg and FFprobe installer scripts; Docker builds skip those scripts because the image supplies its own media tools.
 
 For development:
 
@@ -617,6 +623,8 @@ cd nodecast-tv-plus
 npm ci
 npm run dev
 ```
+
+For source installs, `npm ci` uses the project's install-script allowlist for the bundled FFmpeg and FFprobe fallbacks on npm versions that support it. SQLite ships its native binding for supported platforms without an install script. On platforms supported by the bundled tools, `npm run test:source-install` verifies that both binaries run, SQLite can execute a query, and the application starts.
 
 The repository's `docker-compose.yml` is intended for contributors who need to build an image from their current source checkout. This is what “local build” means; ordinary installations do not need `docker compose up -d --build`.
 

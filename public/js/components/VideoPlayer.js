@@ -24,6 +24,7 @@ class VideoPlayer {
         this.nowPlaying = document.getElementById('now-playing');
         this.hls = null;
         this._playId = 0;
+        this._playbackCancellationId = 0;
         this.browserPlaybackAttempt = null;
         this.browserPlaybackRenewalTimer = null;
         this._startupPlaybackId = null;
@@ -52,6 +53,12 @@ class VideoPlayer {
         window.addEventListener('pagehide', () => {
             this.finishBrowserPlayback('page_closed');
             this.releasePlaybackLease();
+        });
+        // A media Stop key can arrive before the async settings load finishes.
+        window.addEventListener('keydown', event => {
+            if (event.key !== 'MediaStop' || this.app?.currentPage !== 'live') return;
+            event.preventDefault();
+            this.stop();
         });
 
         // Settings - start with defaults, load from server async
@@ -188,21 +195,11 @@ class VideoPlayer {
     }
 
     /**
-     * The settings the player writes back. The player saves its whole cached
-     * settings object, so settings that are managed elsewhere are left out:
-     * a stale cached copy (from another tab or browser) would otherwise
-     * overwrite a newer saved value.
+     * Apply a local edit and save only the fields that changed.
      */
-    settingsForSave() {
-        const payload = { ...this.settings };
-        for (const key of VideoPlayer.SETTINGS_SAVED_ELSEWHERE) delete payload[key];
-        return payload;
-    }
-
-    /**
-     * Save settings to server API
-     */
-    async saveSettings() {
+    async saveSettings(changes) {
+        if (!changes || Object.keys(changes).length === 0) return;
+        Object.assign(this.settings, changes);
         if (this.app?.currentUser?.role !== 'admin') {
             const key = this.viewerVolumeStorageKey();
             if (key && this.settings.rememberVolume) {
@@ -218,13 +215,15 @@ class VideoPlayer {
             return;
         }
         try {
-            await API.settings.update(this.settingsForSave());
+            await API.settings.update(changes);
             console.log('[Player] Settings saved to server');
         } catch (err) {
             console.error('[Player] Error saving settings to server:', err);
-            // Also save to localStorage as backup
+            // Keep the existing offline snapshot for loading without the server.
+            // The sign-in log settings aren't part of the player backup.
             try {
-                localStorage.setItem('nodecast_tv_player_settings', JSON.stringify(this.settingsForSave()));
+                const { authLogRetentionDays, authLogMaxEntries, ...backup } = this.settings;
+                localStorage.setItem('nodecast_tv_player_settings', JSON.stringify(backup));
             } catch (localErr) {
                 console.error('[Player] Error saving to localStorage:', localErr);
             }
@@ -724,8 +723,7 @@ class VideoPlayer {
         // Save volume changes
         this.video.addEventListener('volumechange', () => {
             if (this.settings.rememberVolume) {
-                this.settings.lastVolume = Math.round(this.video.volume * 100);
-                this.saveSettings();
+                this.saveSettings({ lastVolume: Math.round(this.video.volume * 100) });
             }
         });
 
@@ -1086,6 +1084,14 @@ class VideoPlayer {
         this.browserPlaybackAttempt = null;
     }
 
+    // Stream attempts can restart for transport fallback or a quality change.
+    // Only an explicit Stop cancels a pending selection here; ChannelList's
+    // selection token separately handles newer choices and leaving Live TV.
+    capturePlaybackGeneration() {
+        const generation = this._playbackCancellationId || 0;
+        return () => (this._playbackCancellationId || 0) === generation;
+    }
+
     /**
      * Play a channel
      */
@@ -1218,6 +1224,9 @@ class VideoPlayer {
                     this.getCaptionTracks().setProbe(info, streamUrl);
 
                     const shouldUpscale = this.settings.upscaleEnabled && this.playbackQuality === 'auto';
+                    // Force Video Transcode takes priority over the automatic
+                    // copy and remux paths below.
+                    const shouldEncode = shouldUpscale || this.settings.forceVideoTranscode;
                     if (this.isQualityCapRestrictive(this.playbackQuality, info)) {
                         await this.startQualityPlayback(
                             channel,
@@ -1228,13 +1237,13 @@ class VideoPlayer {
                             playId
                         );
                         return;
-                    } else if (info.needsTranscode || shouldUpscale) {
-                        // Incompatible audio (AC3/EAC3/DTS) or Upscaling enabled - use transcode session
-                        console.log(`[Player] Auto: Using HLS transcode session (${shouldUpscale ? 'Upscaling' : 'Incompatible audio/video'})`);
+                    } else if (info.needsTranscode || shouldEncode) {
+                        // Incompatible audio (AC3/EAC3/DTS), Force Video Transcode or Upscaling - use transcode session
+                        console.log(`[Player] Auto: Using HLS transcode session (${shouldUpscale ? 'Upscaling' : shouldEncode ? 'Force Video Transcode' : 'Incompatible audio/video'})`);
 
                         // Heuristic: If video is h264, it's likely compatible, so only copy video (audio transcode only)
-                        // BUT: If upscaling is enabled, we MUST encode.
-                        const videoMode = (info.video && info.video.includes('h264') && !shouldUpscale) ? 'copy' : 'encode';
+                        // BUT: If upscaling or Force Video Transcode is enabled, we MUST encode.
+                        const videoMode = (info.video && info.video.includes('h264') && !shouldEncode) ? 'copy' : 'encode';
                         const statusText = videoMode === 'copy' ? 'Transcoding (Audio)' : (shouldUpscale ? 'Upscaling' : 'Transcoding (Video)');
                         const statusMode = shouldUpscale ? 'upscaling' : 'transcoding';
 
@@ -1244,7 +1253,10 @@ class VideoPlayer {
                             videoCodec: info.video,
                             audioCodec: info.audio,
                             audioChannels: info.audioChannels,
-                            videoHeight: info.height
+                            videoHeight: info.height,
+                            // Sending the probed audio codec enables the server's
+                            // smart copy, so keep Force Audio Transcode explicit.
+                            ...(this.settings.forceTranscode ? { forceAudioTranscode: true } : {})
                         }, playAbortController.signal);
                         if (this._playId !== playId) return;
                         this.currentUrl = playlistUrl; // Update currentUrl for HLS reload
@@ -1351,7 +1363,11 @@ class VideoPlayer {
                 this.updateTranscodeStatus(statusMode, statusText);
                 const playlistUrl = await this.startTranscodeSession(
                     streamUrl,
-                    { videoMode: 'encode' },
+                    {
+                        videoMode: 'encode',
+                        // Lets the server keep a lower-resolution source below Max Resolution.
+                        videoHeight: Number(qualitySourceInfo?.height) || undefined
+                    },
                     playAbortController.signal
                 );
                 if (this._playId !== playId) return;
@@ -1994,6 +2010,7 @@ class VideoPlayer {
         this.captionTracks?.reset();
         this.finishBrowserPlayback(keepPlaybackRequest ? 'browser_replaced' : 'browser_stopped');
         if (!keepPlaybackRequest) {
+            this._playbackCancellationId = (this._playbackCancellationId || 0) + 1;
             this._playId += 1;
             this._playAbortController?.abort();
             this._playAbortController = null;
@@ -2175,9 +2192,6 @@ class VideoPlayer {
     }
 
 }
-
-// Saved by the sign-in log panel (Settings > Logs), never by the player.
-VideoPlayer.SETTINGS_SAVED_ELSEWHERE = Object.freeze(['authLogRetentionDays', 'authLogMaxEntries']);
 
 // Export
 window.VideoPlayer = VideoPlayer;

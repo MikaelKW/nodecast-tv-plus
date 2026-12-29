@@ -1,5 +1,5 @@
 const { getDb, catalogueRevisions } = require('../db/sqlite');
-const { sources, settings, sourceConnectionRevision } = require('../db'); // For source config and settings
+const { sources, settings, getDefaultSettings, sourceConnectionRevision } = require('../db');
 const { createImportProgress } = require('./importProgress');
 const { isFatalStorageError } = require('./storageErrors');
 const { randomUUID } = require('node:crypto');
@@ -9,11 +9,13 @@ const epgParser = require('./epgParser');
 const { redactText, redactUrl, validateHttpUrl } = require('./urlSecurity');
 const diagnosticEvents = require('./diagnosticEvents');
 const { catalogueId } = require('./catalogueIdentity');
+const { HOUR_MS, intervalHours } = require('../settingsSchema');
 
 // Sync tracking
 const activeSyncs = new Set(); // sourceId
 const activeEpgSyncs = new Set(); // sourceId
 const epgSourceGenerations = new Map(); // sourceId -> deletion invalidation generation
+const DEFAULT_SYNC_INTERVAL_HOURS = Number(getDefaultSettings().epgRefreshInterval);
 
 function normalizeChannelNumber(value) {
     if (value === null || value === undefined || String(value).trim() === '') return null;
@@ -70,21 +72,23 @@ class SyncService {
 
         // Get interval from settings
         const currentSettings = await settings.get();
-        const intervalHours = parseInt(currentSettings.epgRefreshInterval) || 24;
+        // Check the value again at the consumer, including on installations
+        // where old settings could not be rewritten.
+        const hours = intervalHours(currentSettings.epgRefreshInterval) ?? DEFAULT_SYNC_INTERVAL_HOURS;
 
         // If interval is 0, don't start timer (manual only mode)
-        if (intervalHours <= 0) {
+        if (hours === 0) {
             console.log('[Sync] Auto-sync disabled (manual only mode)');
             this.stopSyncTimer();
             this._currentInterval = 0;
             return;
         }
 
-        const intervalMs = intervalHours * 60 * 60 * 1000;
+        const intervalMs = hours * HOUR_MS;
 
         // Don't restart if interval hasn't changed and timer exists
-        if (this._currentInterval === intervalHours && this._syncTimer) {
-            console.log(`[Sync] Timer already running for ${intervalHours} hours, not restarting`);
+        if (this._currentInterval === hours && this._syncTimer) {
+            console.log(`[Sync] Timer already running for ${hours} hours, not restarting`);
             return;
         }
 
@@ -92,7 +96,7 @@ class SyncService {
         this.stopSyncTimer();
 
         const nextSyncTime = new Date(Date.now() + intervalMs);
-        console.log(`[Sync] Starting server-side sync timer: every ${intervalHours} hours`);
+        console.log(`[Sync] Starting server-side sync timer: every ${hours} hours`);
         console.log(`[Sync] Next scheduled sync at: ${nextSyncTime.toLocaleString()}`);
 
         this._syncTimer = setInterval(async () => {
@@ -103,7 +107,7 @@ class SyncService {
             console.log(`[Sync] Next scheduled sync at: ${next.toLocaleString()}`);
         }, intervalMs);
 
-        this._currentInterval = intervalHours;
+        this._currentInterval = hours;
     }
 
     /**
