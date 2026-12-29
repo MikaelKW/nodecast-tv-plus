@@ -48,6 +48,21 @@ const {
 const PlaybackQuality = require('../public/js/components/PlaybackQuality');
 const diagnosticEvents = require('../server/services/diagnosticEvents');
 
+function checkHardwareKeyframeArguments() {
+    for (const hwEncoder of ['nvenc', 'qsv', 'vaapi', 'amf']) {
+        const argsFor = (livePlayback, videoMode) => new TranscodeSession('https://example.com/stream.ts', {
+            hwEncoder, livePlayback, videoMode
+        }).buildFFmpegArgs();
+        const live = argsFor(true, 'encode');
+        assert.equal(live.filter(arg => arg === '-force_key_frames').length, 1, hwEncoder);
+        assert.equal(live[live.indexOf('-force_key_frames') + 1], 'expr:gte(t,n_forced*4)', hwEncoder);
+        assert.ok(live.indexOf('-force_key_frames') < live.indexOf('-hls_time'), hwEncoder);
+        assert.equal(live[live.indexOf('-hls_time') + 1], '4', hwEncoder);
+        assert.ok(!argsFor(true, 'copy').includes('-force_key_frames'), `${hwEncoder}: live copy`);
+        assert.ok(!argsFor(false, 'encode').includes('-force_key_frames'), `${hwEncoder}: on-demand encode`);
+    }
+}
+
 function probe(url) {
     return new Promise((resolve, reject) => {
         const args = [
@@ -184,6 +199,7 @@ async function waitFor(predicate, timeoutMs, message) {
 }
 
 async function main() {
+    checkHardwareKeyframeArguments();
     assert.ok(ffmpegPath, 'System FFmpeg or the optional ffmpeg-static package is required for the transcode test.');
     assert.ok(!HTTP_RECONNECT_ARGS.includes('-http_persistent'), 'Do not use an option unsupported by the bundled FFmpeg.');
     await mediaToolNetwork.start();

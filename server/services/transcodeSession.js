@@ -39,6 +39,7 @@ const SESSION_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes idle timeout
 // keeps intentional paused playback alive while still reclaiming abandoned tabs.
 const PLAYBACK_LEASE_TIMEOUT_MS = 150 * 1000;
 const SEGMENT_DURATION = 4; // seconds per HLS segment
+const LIVE_HLS_KEYFRAME_ENCODERS = new Set(['nvenc', 'qsv', 'vaapi', 'amf']);
 const CLEANUP_INTERVAL_MS = 15 * 1000;
 const MAX_ACTIVE_SESSIONS = 12;
 const MAX_ACTIVE_SESSIONS_PER_USER = 4;
@@ -402,6 +403,9 @@ class TranscodeSession extends EventEmitter {
             }
         } else {
             this.addVideoEncoderArgs(args, encoder);
+            if (this.options.livePlayback === true && LIVE_HLS_KEYFRAME_ENCODERS.has(encoder)) {
+                args.push('-force_key_frames', `expr:gte(t,n_forced*${SEGMENT_DURATION})`);
+            }
         }
 
         // Audio: Apply mix preset
