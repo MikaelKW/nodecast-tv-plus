@@ -10,7 +10,7 @@ const { parseMaxResolutionOverride } = require('../services/playbackQuality');
 const auth = require('../auth');
 const { FFMPEG_PROTOCOL_WHITELIST, redactText, redactUrl } = require('../services/urlSecurity');
 const { authorizeMediaUrl } = require('../services/mediaAccess');
-const { appendHttpReconnectArgs } = require('../services/ffmpegNetwork');
+const { appendHttpReconnectArgs, inputAnalysisArgs } = require('../services/ffmpegNetwork');
 const { parseOptionalStreamIndex } = require('../services/mediaSelection');
 const { TRANSCODE_START_TIMEOUT_MS } = require('../config/transcode');
 const { mediaProcessLimit } = require('../services/concurrencyLimiter');
@@ -315,9 +315,9 @@ router.get('/', mediaProcessLimit, async (req, res) => {
         '-hide_banner',
         '-loglevel', 'warning',
         '-user_agent', userAgent,
-        // Faster startup - reduced probe/analyze for quicker first bytes
-        '-probesize', '2000000', // 2MB (reduced from 5MB)
-        '-analyzeduration', '3000000', // 3 seconds (reduced from 10s)
+        // Faster startup - reduced probe/analyze for quicker first bytes:
+        // 2MB (reduced from 5MB) and 3 seconds (reduced from 10s)
+        ...inputAnalysisArgs(validatedUrl, 2000000, 3000000),
         // Error resilience: generate timestamps, discard corrupt packets
         '-fflags', '+genpts+discardcorrupt+nobuffer',
         // Ignore errors in stream and continue
