@@ -34,4 +34,4 @@ function toOwnAccount(user) {
     return { ...account, mfaOnboardingPending: isPending(user) };
 }
 
-module.exports = { isPending, toOwnAccount };
+module.exports = { canAddSecondFactor, isPending, toOwnAccount };

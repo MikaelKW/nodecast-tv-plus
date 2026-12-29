@@ -21,7 +21,10 @@ async function renewCurrentSession(req, res) {
         const outcome = await db.users.renewSession(req.user.id, session);
         if (!outcome) return false;
         if (outcome.renewed) {
-            auth.setAuthCookie(req, res, auth.generateToken(outcome.user, { sessionId: session.sid }));
+            auth.setAuthCookie(req, res, auth.generateToken(outcome.user, {
+                sessionId: session.sid,
+                signInMethod: session.signInMethod
+            }));
         }
         return true;
     } catch (error) {

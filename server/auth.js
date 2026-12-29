@@ -109,15 +109,20 @@ function newSessionId() {
  * the account's current security epoch and a session ID, so the session ends
  * when the epoch advances or when that ID is signed out. Pass the session ID
  * to renew an existing session after a change made on the same device.
+ *
+ * `signInMethod` 'sso' marks a session that was started through single
+ * sign-on. Policies that only apply to password sign-ins, such as a required
+ * second factor, use it; other sessions carry no marker.
  */
-function generateToken(user, { sessionId = newSessionId() } = {}) {
+function generateToken(user, { sessionId = newSessionId(), signInMethod = null } = {}) {
     return jwt.sign(
         {
             id: user.id,
             username: user.username,
             role: user.role,
             sid: sessionId,
-            authEpoch: Number(user.authEpoch) || 0
+            authEpoch: Number(user.authEpoch) || 0,
+            ...(signInMethod === 'sso' ? { signIn: 'sso' } : {})
         },
         JWT_SECRET,
         { expiresIn: JWT_EXPIRY }
@@ -182,7 +187,7 @@ function configureLocalStrategy(getUserByUsername, verifyUserPassword) {
 /**
  * Configure Passport JWT Strategy for token-based authentication
  */
-function configureJwtStrategy(getUserById, isSessionCurrent) {
+function configureJwtStrategy(getUserById, isSessionCurrent, { describeAccess = null } = {}) {
     if (typeof isSessionCurrent !== 'function') {
         throw new TypeError('A session check is required.');
     }
@@ -206,8 +211,14 @@ function configureJwtStrategy(getUserById, isSessionCurrent) {
                 return done(null, false);
             }
 
-            req.authSession = { sid: payload.sid, authEpoch: payload.authEpoch };
+            req.authSession = {
+                sid: payload.sid,
+                authEpoch: payload.authEpoch,
+                signInMethod: payload.signIn === 'sso' ? 'sso' : null
+            };
+            const access = describeAccess ? await describeAccess(user, req.authSession) : {};
             return done(null, {
+                ...access,
                 id: user.id,
                 username: user.username,
                 role: user.role
@@ -317,7 +328,27 @@ async function configureOidcStrategy(resolveSignIn) {
 /**
  * Middleware: Require authentication using Passport JWT
  */
-const requireAuth = passport.authenticate('jwt', { session: false });
+const authenticateJwt = passport.authenticate('jwt', { session: false });
+let accessPolicy = null;
+
+/**
+ * Install a policy that can refuse authenticated requests, for example while
+ * an account must add a second factor. It returns null to continue or
+ * { status, body } to refuse.
+ */
+function setAccessPolicy(policy) {
+    accessPolicy = typeof policy === 'function' ? policy : null;
+}
+
+function enforceAccessPolicy(req, res, next) {
+    const denial = accessPolicy ? accessPolicy(req) : null;
+    if (!denial) return next();
+    return res.status(denial.status).json(denial.body);
+}
+
+// Express accepts an array wherever a middleware is expected, so routes keep
+// using requireAuth as before: Passport authenticates, then the policy runs.
+const requireAuth = Object.freeze([authenticateJwt, enforceAccessPolicy]);
 
 /**
  * Middleware: Require admin role
@@ -391,6 +422,7 @@ module.exports = {
     configureSessionSerialization,
     configureOidcStrategy,
     requireAuth,
+    setAccessPolicy,
     requireAdmin,
     requireSameOrigin,
     requireRole

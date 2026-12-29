@@ -7,6 +7,7 @@ const authenticationConfig = require('../config/authentication');
 const { requestBasePath, withBasePath } = require('../config/basePath');
 const twoFactorAuth = require('../services/twoFactorAuth');
 const mfaOnboarding = require('../services/mfaOnboarding');
+const mfaRequirement = require('../services/mfaRequirement');
 const { renewCurrentSession } = require('../services/sessionRenewal');
 const authAudit = require('../services/authAudit');
 const { normalizePreferences } = require('../../public/js/components/SubtitlePreferences');
@@ -84,8 +85,23 @@ auth.configureLocalStrategy(
 
 auth.configureJwtStrategy(
     async (id) => await db.users.getById(id),
-    (user, session) => db.userSecurity.isSessionCurrent(user, session)
+    (user, session) => db.userSecurity.isSessionCurrent(user, session),
+    {
+        describeAccess: async (user, session) => ({
+            mfaEnrollmentRequired: await mfaRequirement.isEnrollmentRequired(user, session)
+        })
+    }
 );
+auth.setAccessPolicy(mfaRequirement.accessPolicy);
+
+async function ownAccount(user, session) {
+    return {
+        ...mfaOnboarding.toOwnAccount(user),
+        // An account linked to SSO that still has a password counts as local.
+        accountType: user.passwordHash ? 'local' : 'sso',
+        mfaEnrollmentRequired: await mfaRequirement.isEnrollmentRequired(user, session)
+    };
+}
 
 // Configure Passport session serialization (required for OIDC)
 auth.configureSessionSerialization(
@@ -209,8 +225,9 @@ router.get('/oidc/callback',
                 return res.redirect(withBasePath('/login.html', requestBasePath(req)));
             }
 
-            // Successful authentication
-            const token = auth.generateToken(req.user);
+            // Successful authentication. The session remembers that it came
+            // through SSO, which the identity provider's policy covers.
+            const token = auth.generateToken(req.user, { signInMethod: 'sso' });
             auth.setAuthCookie(req, res, token);
             authAudit.recordRequest(req, {
                 event: 'sign_in', outcome: 'success', method: 'sso', user: req.user
@@ -477,7 +494,7 @@ router.get('/session', limitSessionStatus, (req, res, next) => {
             // Preserve migration from legacy browser-stored bearer tokens.
             const bearerToken = bearerTokenFromHeader(req.get('authorization'));
             if (bearerToken) auth.setAuthCookie(req, res, bearerToken);
-            return res.json({ authenticated: true, user: mfaOnboarding.toOwnAccount(user) });
+            return res.json({ authenticated: true, user: await ownAccount(user, req.authSession) });
         } catch (error) {
             return next(error);
         }
@@ -502,7 +519,7 @@ router.get('/me', auth.requireAuth, async (req, res) => {
             auth.setAuthCookie(req, res, bearerToken);
         }
 
-        res.json(mfaOnboarding.toOwnAccount(user));
+        res.json(await ownAccount(user, req.authSession));
     } catch (err) {
         console.error('Error in /me:', err);
         res.status(500).json({ error: 'Server error' });

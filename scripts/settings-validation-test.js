@@ -116,7 +116,7 @@ test('old settings are repaired once and unrelated saved data remains intact', a
         settings: {
             defaultVolume: 0, quality: 'unsupported', overlayDuration: 0,
             automaticUpdateChecks: false, epgRefreshInterval: 0, epgDays: 5,
-            authLogRetentionDays: '365', unknownOldSetting: true,
+            authLogRetentionDays: '365', unknownOldSetting: true, requireLocalMfa: true,
             navigation: { landingPage: 'live', visibleTabs: { live: true, guide: 'no', extra: true } }
         }
     }));
@@ -128,7 +128,7 @@ test('old settings are repaired once and unrelated saved data remains intact', a
     assert.deepEqual(record.settings, {
         defaultVolume: 0, quality: 'medium', overlayDuration: 5,
         automaticUpdateChecks: false, epgRefreshInterval: 0, epgDays: 5,
-        authLogRetentionDays: 365,
+        authLogRetentionDays: 365, requireLocalMfa: true,
         navigation: { landingPage: 'live', visibleTabs: { live: true } }
     });
     assert.doesNotThrow(() => validateSettingsPatch(record.settings));

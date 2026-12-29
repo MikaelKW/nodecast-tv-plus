@@ -76,6 +76,13 @@ const fieldRules = Object.freeze({
     authLogMaxEntries: integer(MIN_MAX_ENTRIES, MAX_MAX_ENTRIES)
 });
 
+// Stored settings that only a dedicated endpoint may change. They survive the
+// startup repair. The generic settings endpoint still accepts a valid value,
+// so the settings it returns can be sent back, but never applies it.
+const protectedFieldRules = Object.freeze({
+    requireLocalMfa: boolean()
+});
+
 class SettingsValidationError extends Error {
     constructor(setting, description) {
         super(`${setting} ${description}`);
@@ -111,8 +118,9 @@ function validateSettingsPatch(patch) {
             validateNavigation(value);
             continue;
         }
-        if (!Object.hasOwn(fieldRules, key)) throw new SettingsValidationError(key, 'is not a recognized setting');
-        const rule = fieldRules[key];
+        const rules = Object.hasOwn(fieldRules, key) ? fieldRules : protectedFieldRules;
+        if (!Object.hasOwn(rules, key)) throw new SettingsValidationError(key, 'is not a recognized setting');
+        const rule = rules[key];
         if (!rule.accepts(value)) throw new SettingsValidationError(key, rule.description);
     }
 }
@@ -133,6 +141,8 @@ function repairStoredSettings(stored, defaults) {
     for (const [key, value] of Object.entries(stored)) {
         if (key === 'navigation') {
             repaired.navigation = isRecord(value) ? repairNavigation(value) : defaults.navigation;
+        } else if (Object.hasOwn(protectedFieldRules, key)) {
+            repaired[key] = protectedFieldRules[key].accepts(value) ? value : defaults[key];
         } else if (Object.hasOwn(fieldRules, key)) {
             if (fieldRules[key].accepts(value)) {
                 repaired[key] = value;

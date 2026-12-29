@@ -39,36 +39,17 @@ class App {
         // Constructors can start protected requests, so create them only after
         // authentication succeeds. A redirect must end initialization too.
         if (!await this.checkAuth()) return;
+        // An account that must add a second factor can only reach the prompt
+        // and Account security; the server refuses everything else.
+        if (this.currentUser?.mfaEnrollmentRequired === true) {
+            this.initRequiredEnrollment();
+            return;
+        }
         this.initializeComponents();
         await this.loadNavigationSettings();
         this.applyNavigationVisibility();
 
-        // Mobile menu toggle
-        const mobileMenuToggle = document.getElementById('mobile-menu-toggle');
-        const navbarMenu = document.getElementById('navbar-menu');
-
-        if (mobileMenuToggle && navbarMenu) {
-            mobileMenuToggle.addEventListener('click', () => {
-                mobileMenuToggle.classList.toggle('active');
-                navbarMenu.classList.toggle('active');
-            });
-
-            // Close menu when a nav link or the brand is clicked
-            document.querySelectorAll('.nav-link, .navbar-brand').forEach(link => {
-                link.addEventListener('click', () => {
-                    mobileMenuToggle.classList.remove('active');
-                    navbarMenu.classList.remove('active');
-                });
-            });
-
-            // Close menu when clicking outside
-            document.addEventListener('click', (e) => {
-                if (!e.target.closest('.navbar')) {
-                    mobileMenuToggle.classList.remove('active');
-                    navbarMenu.classList.remove('active');
-                }
-            });
-        }
+        this.setupMobileMenu();
 
         // Channel drawer toggle (mobile)
         const channelToggleBtn = document.getElementById('channel-toggle-btn');
@@ -237,6 +218,56 @@ class App {
         }
 
         console.log('NodeCast TV Plus initialized');
+    }
+
+    initRequiredEnrollment() {
+        this.enrollmentOnly = true;
+        document.body.classList.add('mfa-enrollment-required');
+        // Only the account menu stays in the navigation, so the account can
+        // still open Account security or sign out.
+        this.setupMobileMenu();
+        this.pages.account = new AccountPage(this);
+        this.pages['mfa-onboarding'] = new MfaOnboardingPage(this);
+        window.addEventListener('popstate', event => this.navigateTo(event.state?.page || 'mfa-onboarding', true));
+        const initialPage = window.location.hash.slice(1) === 'account' ? 'account' : 'mfa-onboarding';
+        if (initialPage === 'account') this.pages.account.requestMethodChoiceOnNextShow();
+        this.navigateTo(initialPage, true);
+        console.log('NodeCast TV Plus is waiting for two-factor enrollment');
+    }
+
+    setupMobileMenu() {
+        const mobileMenuToggle = document.getElementById('mobile-menu-toggle');
+        const navbarMenu = document.getElementById('navbar-menu');
+
+        if (mobileMenuToggle && navbarMenu) {
+            mobileMenuToggle.addEventListener('click', () => {
+                mobileMenuToggle.classList.toggle('active');
+                navbarMenu.classList.toggle('active');
+            });
+
+            // Close menu when a nav link or the brand is clicked
+            document.querySelectorAll('.nav-link, .navbar-brand').forEach(link => {
+                link.addEventListener('click', () => {
+                    mobileMenuToggle.classList.remove('active');
+                    navbarMenu.classList.remove('active');
+                });
+            });
+
+            // Close menu when clicking outside
+            document.addEventListener('click', (e) => {
+                if (!e.target.closest('.navbar')) {
+                    mobileMenuToggle.classList.remove('active');
+                    navbarMenu.classList.remove('active');
+                }
+            });
+        }
+    }
+
+    // Called once the account has a second factor: start the full application.
+    finishRequiredEnrollment() {
+        if (!this.enrollmentOnly) return;
+        history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+        window.location.reload();
     }
 
     async checkAuth() {
@@ -438,6 +469,9 @@ class App {
     }
 
     resolveNavigationTarget(pageName) {
+        if (this.enrollmentOnly) {
+            return ['account', 'mfa-onboarding'].includes(pageName) ? pageName : 'mfa-onboarding';
+        }
         if (this.navigationSettings.visibleTabs[pageName] === false) {
             return this.navigationSettings.landingPage;
         }

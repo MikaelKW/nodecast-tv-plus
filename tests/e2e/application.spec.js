@@ -278,6 +278,11 @@ test('setup, source import, EPG, navigation, and playback work together', async 
         appearance: customSubtitleAppearance
     });
 
+    // Without a second factor of their own, administrators cannot require one.
+    await page.locator('#users-tab').click();
+    await expect(page.locator('#mfa-requirement-status')).toContainText('Add a passkey or an authenticator app');
+    await expect(page.locator('#mfa-requirement-toggle')).toBeDisabled();
+
     await page.locator('#account-menu-trigger').click();
     await page.locator('#account-security-link').click();
     await expect(page).toHaveURL(/\/#account$/);
@@ -313,11 +318,20 @@ test('setup, source import, EPG, navigation, and playback work together', async 
     await page.getByRole('button', { name: 'Enable', exact: true }).click();
     await expect(page.locator('#account-recovery-codes')).toBeVisible();
     await expect(page.locator('#account-recovery-codes')).toContainText('-');
+    const adminRecoveryCodes = (await page.locator('#account-recovery-codes').textContent())
+        .split('\n').map(code => code.trim()).filter(Boolean);
     await page.getByRole('button', { name: 'I have saved them' }).click();
     await expect(page.locator('#two-factor-status-badge')).toHaveText('Enabled');
     expect(await page.evaluate(() => Object.keys(localStorage).filter(key => /totp|factor|recovery/i.test(key)))).toEqual([]);
     await expect(page.locator('#totp-manual-secret')).toHaveCount(0);
     await expect(page.locator('#account-recovery-codes')).toHaveCount(0);
+
+    // Returning to Settings, which reopens on the users tab, reflects the new
+    // factor without switching tabs or reloading.
+    await page.locator('.nav-link[data-page="settings"]').click();
+    await expect(page.locator('#tab-users')).toHaveClass(/active/);
+    await expect(page.locator('#mfa-requirement-toggle')).toBeEnabled();
+    await expect(page.locator('#mfa-requirement-status')).toContainText('Not required.');
 
     await page.locator('#account-menu-trigger').click();
     await page.locator('#logout-btn').click();
@@ -507,6 +521,201 @@ test('setup, source import, EPG, navigation, and playback work together', async 
     await expect.poll(() => secondDevice.continuePage.evaluate(() => window.location.hash)).not.toBe('#mfa-onboarding');
     await expect(secondDevice.continuePage.locator('#page-mfa-onboarding')).not.toHaveClass(/active/);
     await secondDevice.context.close();
+
+    // Administrators can require two-factor authentication. Changing the
+    // setting asks for the password and a current second factor; accounts
+    // without one can then only reach the prompt and Account security.
+    const setRequirement = async (required, recoveryCode) => {
+        await page.locator('.nav-link[data-page="settings"]').click();
+        await page.locator('#users-tab').click();
+        const toggle = page.locator('#mfa-requirement-toggle');
+        await expect(toggle).toBeEnabled();
+        await expect(toggle).toBeChecked({ checked: !required });
+        await page.locator('#mfa-requirement-card .setting-toggle').click();
+        const dialog = page.getByRole('dialog', {
+            name: required ? 'Require two-factor authentication' : 'Stop requiring two-factor authentication'
+        });
+        await dialog.locator('#mfa-requirement-password').fill(password);
+        await dialog.locator('#mfa-requirement-factor-type').selectOption('recovery');
+        await dialog.locator('#mfa-requirement-factor').fill(recoveryCode);
+        await dialog.getByRole('button', { name: required ? 'Require 2FA' : 'Stop requiring 2FA' }).click();
+        await expect(dialog).toBeHidden();
+        await expect(toggle).toBeChecked({ checked: required });
+    };
+    await page.locator('.nav-link[data-page="settings"]').click();
+    await page.locator('#users-tab').click();
+    await expect(page.locator('#mfa-requirement-status')).toContainText('Not required.');
+    await page.locator('#mfa-requirement-card .setting-toggle').click();
+    const wrongPasswordDialog = page.getByRole('dialog', { name: 'Require two-factor authentication' });
+    await wrongPasswordDialog.locator('#mfa-requirement-password').fill(`${password}-wrong`);
+    await wrongPasswordDialog.locator('#mfa-requirement-factor-type').selectOption('recovery');
+    await wrongPasswordDialog.locator('#mfa-requirement-factor').fill(adminRecoveryCodes[0]);
+    expectedAuthenticationErrors += 1;
+    await wrongPasswordDialog.getByRole('button', { name: 'Require 2FA' }).click();
+    await expect(wrongPasswordDialog.locator('.account-flow-error')).toHaveText('Password verification failed.');
+    await wrongPasswordDialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.locator('#mfa-requirement-toggle')).not.toBeChecked();
+    await setRequirement(true, adminRecoveryCodes[0]);
+    await expect(page.locator('#mfa-requirement-status')).toContainText('Required.');
+
+    const requiredPassword = `${password}-required`;
+    const requiredAccount = await page.request.post('/api/auth/users', {
+        data: {
+            username: 'required-viewer',
+            password: requiredPassword,
+            passwordConfirmation: requiredPassword,
+            role: 'viewer'
+        }
+    });
+    expect(requiredAccount.status()).toBe(201);
+    const requiredContext = await page.context().browser().newContext({ baseURL: new URL(page.url()).origin });
+    const requiredPage = await requiredContext.newPage();
+    await requiredPage.goto('/login.html');
+    await requiredPage.locator('#username').fill('required-viewer');
+    await requiredPage.locator('#password').fill(requiredPassword);
+    await requiredPage.getByRole('button', { name: 'Sign In', exact: true }).click();
+    await requiredPage.waitForURL(url => !url.pathname.endsWith('/login.html'));
+    await requiredPage.waitForFunction(() => window.app?.enrollmentOnly === true);
+    await expect(requiredPage).toHaveURL(/\/#mfa-onboarding$/);
+    await expect(requiredPage.locator('.mfa-onboarding-eyebrow')).toHaveText('Required by your administrator');
+    await expect(requiredPage.getByRole('button', { name: 'Skip for now' })).toBeHidden();
+    // Application links are hidden, but the account menu keeps Logout reachable.
+    for (const link of await requiredPage.locator('#navbar-menu .nav-link').all()) await expect(link).toBeHidden();
+    await expect(requiredPage.locator('#account-menu-trigger')).toBeVisible();
+    await requiredPage.locator('#account-menu-trigger').click();
+    await expect(requiredPage.locator('#logout-btn')).toBeVisible();
+    await requiredPage.keyboard.press('Escape');
+    await expect(requiredPage.locator('#account-menu-popover')).toBeHidden();
+    // Reloading on another page's address still leads to the prompt.
+    await requiredPage.goto('/?required-check=1#live');
+    await requiredPage.waitForFunction(() => window.app?.enrollmentOnly === true);
+    await expect(requiredPage).toHaveURL(/#mfa-onboarding$/);
+    await requiredPage.getByRole('button', { name: 'Continue', exact: true }).click();
+    await expect(requiredPage).toHaveURL(/#account$/);
+    await expect(requiredPage.locator('#account-mfa-required')).toBeVisible();
+    await expect(requiredPage.locator('#account-menu-trigger')).toBeVisible();
+    await requiredPage.getByRole('button', { name: 'Enable two-factor authentication' }).click();
+    await requiredPage.locator('#account-password').fill(requiredPassword);
+    await requiredPage.locator('#account-enroll-start-form').getByRole('button', { name: 'Continue' }).click();
+    await expect(requiredPage.locator('#totp-qr-image')).toBeVisible();
+    const requiredSecret = await requiredPage.locator('#totp-manual-secret').textContent();
+    await requiredPage.locator('#account-confirm-code').fill(new OTPAuth.TOTP({
+        issuer: 'NodeCast TV Plus',
+        label: 'required-viewer',
+        algorithm: 'SHA1',
+        digits: 6,
+        period: 30,
+        secret: OTPAuth.Secret.fromBase32(requiredSecret)
+    }).generate());
+    await requiredPage.getByRole('button', { name: 'Enable', exact: true }).click();
+    await expect(requiredPage.locator('#account-recovery-codes')).toBeVisible();
+    const requiredRecoveryCodes = (await requiredPage.locator('#account-recovery-codes').textContent())
+        .split('\n').map(code => code.trim()).filter(Boolean);
+    await requiredPage.getByRole('button', { name: 'I have saved them' }).click();
+    await requiredPage.waitForFunction(() => window.app?.ready && window.app.enrollmentOnly !== true);
+    await requiredPage.evaluate(() => window.app.ready);
+    await expect(requiredPage.locator('#navbar-menu')).toBeVisible();
+    await expect(requiredPage.locator('#page-mfa-onboarding')).not.toHaveClass(/active/);
+    // An account that lost its only authenticator app can replace it in
+    // place with a recovery code while the requirement refuses removal.
+    await requiredPage.locator('#account-menu-trigger').click();
+    await requiredPage.locator('#account-security-link').click();
+    await expect(requiredPage.locator('#page-account')).toHaveClass(/active/);
+    await requiredPage.getByRole('button', { name: 'Replace authenticator app' }).click();
+    await requiredPage.locator('#account-password').fill(requiredPassword);
+    await requiredPage.locator('#account-factor-type').selectOption('recovery');
+    await requiredPage.locator('#account-factor').fill(requiredRecoveryCodes[0]);
+    await requiredPage.locator('#account-enroll-start-form').getByRole('button', { name: 'Continue' }).click();
+    await expect(requiredPage.locator('#totp-qr-image')).toBeVisible();
+    const replacementSecret = await requiredPage.locator('#totp-manual-secret').textContent();
+    expect(replacementSecret).not.toBe(requiredSecret);
+    await requiredPage.locator('#account-confirm-code').fill(new OTPAuth.TOTP({
+        issuer: 'NodeCast TV Plus',
+        label: 'required-viewer',
+        algorithm: 'SHA1',
+        digits: 6,
+        period: 30,
+        secret: OTPAuth.Secret.fromBase32(replacementSecret)
+    }).generate());
+    await requiredPage.getByRole('button', { name: 'Enable', exact: true }).click();
+    await expect(requiredPage.getByRole('heading', { name: 'Authenticator app replaced' })).toBeVisible();
+    await requiredPage.getByRole('button', { name: 'Done', exact: true }).click();
+    await expect(requiredPage.locator('#two-factor-status-badge')).toHaveText('Enabled');
+    await requiredContext.close();
+
+    // A factor added in another tab ends required enrollment in this one as
+    // soon as Account loads the status, without a manual reload.
+    const otherTabPassword = `${password}-other-tab`;
+    expect((await page.request.post('/api/auth/users', {
+        data: {
+            username: 'required-other-tab',
+            password: otherTabPassword,
+            passwordConfirmation: otherTabPassword,
+            role: 'viewer'
+        }
+    })).status()).toBe(201);
+    const otherTabContext = await page.context().browser().newContext({ baseURL: new URL(page.url()).origin });
+    const otherTabPage = await otherTabContext.newPage();
+    await otherTabPage.goto('/login.html');
+    await otherTabPage.locator('#username').fill('required-other-tab');
+    await otherTabPage.locator('#password').fill(otherTabPassword);
+    await otherTabPage.getByRole('button', { name: 'Sign In', exact: true }).click();
+    await otherTabPage.waitForURL(url => !url.pathname.endsWith('/login.html'));
+    await otherTabPage.waitForFunction(() => window.app?.enrollmentOnly === true);
+    await expect(otherTabPage).toHaveURL(/#mfa-onboarding$/);
+    const otherTabEnrollment = await otherTabContext.request.post('/api/auth/2fa/enroll', {
+        data: { password: otherTabPassword }
+    });
+    expect(otherTabEnrollment.status()).toBe(200);
+    const otherTabConfirmation = await otherTabContext.request.post('/api/auth/2fa/confirm', {
+        data: {
+            code: new OTPAuth.TOTP({
+                issuer: 'NodeCast TV Plus',
+                label: 'required-other-tab',
+                algorithm: 'SHA1',
+                digits: 6,
+                period: 30,
+                secret: OTPAuth.Secret.fromBase32((await otherTabEnrollment.json()).manualSecret)
+            }).generate()
+        }
+    });
+    expect(otherTabConfirmation.status()).toBe(200);
+    await otherTabPage.getByRole('button', { name: 'Continue', exact: true }).click();
+    await otherTabPage.waitForFunction(() => window.app?.ready && window.app.enrollmentOnly !== true);
+    await otherTabPage.evaluate(() => window.app.ready);
+    await expect(otherTabPage.locator('#navbar-menu')).toBeVisible();
+    await expect(otherTabPage.locator('#page-mfa-onboarding')).not.toHaveClass(/active/);
+    await otherTabContext.close();
+
+    // Turning the requirement off also releases a tab that is still on the
+    // required prompt, without a reload or an enrollment.
+    const policyOffPassword = `${password}-policy-off`;
+    expect((await page.request.post('/api/auth/users', {
+        data: {
+            username: 'required-policy-off',
+            password: policyOffPassword,
+            passwordConfirmation: policyOffPassword,
+            role: 'viewer'
+        }
+    })).status()).toBe(201);
+    const policyOffContext = await page.context().browser().newContext({ baseURL: new URL(page.url()).origin });
+    const policyOffPage = await policyOffContext.newPage();
+    await policyOffPage.goto('/login.html');
+    await policyOffPage.locator('#username').fill('required-policy-off');
+    await policyOffPage.locator('#password').fill(policyOffPassword);
+    await policyOffPage.getByRole('button', { name: 'Sign In', exact: true }).click();
+    await policyOffPage.waitForURL(url => !url.pathname.endsWith('/login.html'));
+    await policyOffPage.waitForFunction(() => window.app?.enrollmentOnly === true);
+    await expect(policyOffPage).toHaveURL(/#mfa-onboarding$/);
+
+    await setRequirement(false, adminRecoveryCodes[1]);
+    await policyOffPage.getByRole('button', { name: 'Continue', exact: true }).click();
+    await policyOffPage.waitForFunction(() => window.app?.ready && window.app.enrollmentOnly !== true);
+    await policyOffPage.evaluate(() => window.app.ready);
+    await expect(policyOffPage.locator('#navbar-menu')).toBeVisible();
+    expect(await policyOffPage.evaluate(() => window.app.currentUser.mfaEnrollmentRequired)).toBe(false);
+    await policyOffContext.close();
+    await expect(page.locator('#mfa-requirement-status')).toContainText('Not required.');
     await expect.poll(() => page.evaluate(() => window.app.currentUser.liveTvPreferences)).toEqual({
         layout: 'grouped',
         order: 'channel-number',
