@@ -114,37 +114,18 @@ class MoviesPage {
         const loadId = ++this.categoriesLoadId;
         try {
             const categories = [];
-            const hiddenCategoryIds = new Set(); // Track hidden categories
 
             const sourceId = this.sourceSelect.value;
             const sourcesToLoad = sourceId
                 ? this.sources.filter(s => s.id === parseInt(sourceId))
                 : this.sources;
 
-            // Fetch hidden items for each source
-            for (const source of sourcesToLoad) {
-                try {
-                    const hiddenItems = await API.channels.getHidden(source.id);
-                    hiddenItems.forEach(h => {
-                        if (h.item_type === 'vod_category') {
-                            hiddenCategoryIds.add(`${source.id}:${h.item_id}`);
-                        }
-                    });
-                } catch (err) {
-                    console.warn(`Failed to load hidden items from source ${source.id}`);
-                }
-            }
-
+            // The default category response already excludes hidden categories.
             for (const source of sourcesToLoad) {
                 try {
                     const cats = await API.proxy.xtream.vodCategories(source.id);
                     if (cats && Array.isArray(cats)) {
-                        cats.forEach(c => {
-                            // Skip hidden categories
-                            if (!hiddenCategoryIds.has(`${source.id}:${c.category_id}`)) {
-                                categories.push({ ...c, sourceId: source.id });
-                            }
-                        });
+                        cats.forEach(c => categories.push({ ...c, sourceId: source.id }));
                     }
                 } catch (err) {
                     console.warn(`Failed to load categories from source ${source.id}:`, err.message);
@@ -154,7 +135,6 @@ class MoviesPage {
             if (loadId !== this.categoriesLoadId) return;
 
             this.categories = categories;
-            this.hiddenCategoryIds = hiddenCategoryIds;
             this.categorySelect.innerHTML = '<option value="">All Categories</option>';
             this.categories.forEach(c => {
                 const option = document.createElement('option');
@@ -200,10 +180,6 @@ class MoviesPage {
                     console.log(`[Movies] Source ${source.id}, Category ${catId || 'ALL'}: Got ${movies?.length || 0} movies`);
                     if (movies && Array.isArray(movies)) {
                         movies.forEach(m => {
-                            // Skip movies from hidden categories
-                            if (this.hiddenCategoryIds && this.hiddenCategoryIds.has(`${source.id}:${m.category_id}`)) {
-                                return;
-                            }
                             loadedMovies.push({
                                 ...m,
                                 sourceId: source.id,

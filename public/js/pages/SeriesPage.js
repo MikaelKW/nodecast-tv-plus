@@ -25,7 +25,6 @@ class SeriesPage {
         this.isLoading = false;
         this.loadError = null;
         this.observer = null;
-        this.hiddenCategoryIds = new Set();
         this.currentSeries = null;
         this.favoriteIds = new Set(); // Track favorite series IDs
         this.showFavoritesOnly = false;
@@ -126,7 +125,6 @@ class SeriesPage {
     async loadCategories() {
         try {
             this.categories = [];
-            this.hiddenCategoryIds = new Set();
             this.categorySelect.innerHTML = '<option value="">All Categories</option>';
 
             const sourceId = this.sourceSelect.value;
@@ -134,30 +132,12 @@ class SeriesPage {
                 ? this.sources.filter(s => s.id === parseInt(sourceId))
                 : this.sources;
 
-            // Fetch hidden items for each source
-            for (const source of sourcesToLoad) {
-                try {
-                    const hiddenItems = await API.channels.getHidden(source.id);
-                    hiddenItems.forEach(h => {
-                        if (h.item_type === 'series_category') {
-                            this.hiddenCategoryIds.add(`${source.id}:${h.item_id}`);
-                        }
-                    });
-                } catch (err) {
-                    console.warn(`Failed to load hidden items from source ${source.id}`);
-                }
-            }
-
+            // The default category response already excludes hidden categories.
             for (const source of sourcesToLoad) {
                 try {
                     const cats = await API.proxy.xtream.seriesCategories(source.id);
                     if (cats && Array.isArray(cats)) {
-                        cats.forEach(c => {
-                            // Skip hidden categories
-                            if (!this.hiddenCategoryIds.has(`${source.id}:${c.category_id}`)) {
-                                this.categories.push({ ...c, sourceId: source.id });
-                            }
-                        });
+                        cats.forEach(c => this.categories.push({ ...c, sourceId: source.id }));
                     }
                 } catch (err) {
                     console.warn(`Failed to load series categories from source ${source.id}:`, err.message);
@@ -208,10 +188,6 @@ class SeriesPage {
                     console.log(`[Series] Source ${source.id}, Category ${catId || 'ALL'}: Got ${series?.length || 0} series`);
                     if (series && Array.isArray(series)) {
                         series.forEach(s => {
-                            // Skip series from hidden categories
-                            if (this.hiddenCategoryIds.has(`${source.id}:${s.category_id}`)) {
-                                return;
-                            }
                             this.seriesList.push({
                                 ...s,
                                 sourceId: source.id,
