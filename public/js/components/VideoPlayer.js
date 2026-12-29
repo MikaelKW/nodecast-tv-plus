@@ -24,6 +24,7 @@ class VideoPlayer {
         this.nowPlaying = document.getElementById('now-playing');
         this.hls = null;
         this._playId = 0;
+        this._playbackCancellationId = 0;
         this.browserPlaybackAttempt = null;
         this.browserPlaybackRenewalTimer = null;
         this._startupPlaybackId = null;
@@ -52,6 +53,12 @@ class VideoPlayer {
         window.addEventListener('pagehide', () => {
             this.finishBrowserPlayback('page_closed');
             this.releasePlaybackLease();
+        });
+        // A media Stop key can arrive before the async settings load finishes.
+        window.addEventListener('keydown', event => {
+            if (event.key !== 'MediaStop' || this.app?.currentPage !== 'live') return;
+            event.preventDefault();
+            this.stop();
         });
 
         // Settings - start with defaults, load from server async
@@ -1077,6 +1084,14 @@ class VideoPlayer {
         this.browserPlaybackAttempt = null;
     }
 
+    // Stream attempts can restart for transport fallback or a quality change.
+    // Only an explicit Stop cancels a pending selection here; ChannelList's
+    // selection token separately handles newer choices and leaving Live TV.
+    capturePlaybackGeneration() {
+        const generation = this._playbackCancellationId || 0;
+        return () => (this._playbackCancellationId || 0) === generation;
+    }
+
     /**
      * Play a channel
      */
@@ -1995,6 +2010,7 @@ class VideoPlayer {
         this.captionTracks?.reset();
         this.finishBrowserPlayback(keepPlaybackRequest ? 'browser_replaced' : 'browser_stopped');
         if (!keepPlaybackRequest) {
+            this._playbackCancellationId = (this._playbackCancellationId || 0) + 1;
             this._playId += 1;
             this._playAbortController?.abort();
             this._playAbortController = null;

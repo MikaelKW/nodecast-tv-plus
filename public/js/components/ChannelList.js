@@ -2340,19 +2340,28 @@ class ChannelList {
         this.currentRenderGroup = navigationRow?.dataset.renderGroup || null;
     }
 
+    cancelPendingPlaybackSelection() {
+        this.pendingPlaybackSelection = null;
+    }
+
     /**
      * Resolve and play a channel record that may come from outside the full
      * Live TV catalogue, such as the targeted favorites endpoint on Home.
      */
     async playChannelRecord(channel, playbackOptions = {}) {
         if (!channel) return;
+        const selection = Symbol();
+        this.pendingPlaybackSelection = selection;
+        const player = window.app?.player;
+        const playerStillCurrent = player?.capturePlaybackGeneration?.() ?? (() => true);
+        const isCurrent = () => this.pendingPlaybackSelection === selection && playerStillCurrent();
 
         this.currentChannel = channel;
         this.syncPlayingChannelSelection(channel);
         window.app?.rememberLastLiveChannel(channel);
 
         // Get stream URL
-        let streamUrl;
+        let streamUrl = channel.url;
         if (channel.sourceType === 'xtream') {
             // Get stream format from player settings (server-side) or fallback
             const configuredFormat = window.app?.player?.settings?.streamFormat || 'm3u8';
@@ -2361,16 +2370,16 @@ class ChannelList {
                 channel.streamId,
                 configuredFormat
             ) || configuredFormat;
-            const result = await API.proxy.xtream.getStreamUrl(channel.sourceId, channel.streamId, 'live', streamFormat);
-            streamUrl = result.url;
-        } else {
-            streamUrl = channel.url;
+            try {
+                const result = await API.proxy.xtream.getStreamUrl(channel.sourceId, channel.streamId, 'live', streamFormat);
+                streamUrl = result.url;
+            } catch (error) {
+                if (isCurrent()) throw error;
+                return;
+            }
         }
 
-        // Play channel
-        if (window.app?.player) {
-            await window.app.player.play(channel, streamUrl, playbackOptions);
-        }
+        if (isCurrent()) await player?.play(channel, streamUrl, playbackOptions);
     }
 
     async resolveRememberedChannel(lastLiveChannel) {
