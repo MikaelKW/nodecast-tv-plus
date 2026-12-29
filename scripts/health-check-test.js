@@ -77,6 +77,32 @@ async function startServer(dataDirectory, basePath = '') {
     return { baseUrl, child, getOutput: () => output };
 }
 
+async function checkHostedHls(baseUrl) {
+    const expectedVersion = require('../package.json').dependencies['hls.js'];
+    const page = await fetch(baseUrl);
+    assert.equal(page.status, 200);
+    assert.equal(page.headers.has('ratelimit'), false);
+    const html = await page.text();
+    assert.doesNotMatch(html, /cdn\.jsdelivr\.net[^"']*hls\.js/i);
+    const script = html.match(/<script src="([^"<>]*hls\.min\.js[^"<>]*)"><\/script>/)?.[1];
+    assert.equal(script, `vendor/hls.min.js?v=${expectedVersion}`);
+    const scriptUrl = new URL(script, baseUrl);
+    const response = await fetch(scriptUrl);
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type'), /javascript/i);
+    assert.match(response.headers.get('cache-control'), /\bmax-age=3600\b/);
+    assert.match(response.headers.get('ratelimit-policy'), /^600;w=60$/);
+    assert.match(response.headers.get('ratelimit'), /\bremaining=599\b/);
+    const etag = response.headers.get('etag');
+    assert.ok(etag);
+    const actual = Buffer.from(await response.arrayBuffer());
+    assert.deepEqual(actual, await fs.readFile(require.resolve('hls.js/dist/hls.min.js')));
+
+    const cached = await fetch(scriptUrl, { cache: 'force-cache', headers: { 'If-None-Match': etag } });
+    assert.equal(cached.status, 304);
+    assert.match(cached.headers.get('ratelimit'), /\bremaining=598\b/);
+}
+
 async function run() {
     const rootData = await fs.mkdtemp(path.join(os.tmpdir(), 'nodecast-health-root-'));
     const subpathData = await fs.mkdtemp(path.join(os.tmpdir(), 'nodecast-health-subpath-'));
@@ -87,6 +113,7 @@ async function run() {
         const rootHealth = await waitForHealthy(`${server.baseUrl}/api/health`, server.child);
         assert.deepEqual(await rootHealth.json(), { status: 'ok', version: packageVersion });
         await require('./helpers/applicationReadiness').waitForApplicationReady(server.baseUrl);
+        await checkHostedHls(`${server.baseUrl}/`);
 
         await fs.writeFile(path.join(rootData, 'db.json'), '{not-valid-json');
         const unavailable = await fetch(`${server.baseUrl}/api/health`);
@@ -97,6 +124,7 @@ async function run() {
         server = await startServer(subpathData, '/nodecast');
         const subpathHealth = await waitForHealthy(`${server.baseUrl}/nodecast/api/health`, server.child);
         assert.deepEqual(await subpathHealth.json(), { status: 'ok', version: packageVersion });
+        await checkHostedHls(`${server.baseUrl}/nodecast/`);
 
         console.log('Application health check test passed.');
     } catch (error) {
