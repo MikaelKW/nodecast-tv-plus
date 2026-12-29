@@ -3,6 +3,7 @@ const { rateLimit } = require('express-rate-limit');
 const router = express.Router();
 const { parseBoundedInteger } = require('../services/requestControls');
 const { getDb, catalogueRevisions } = require('../db/sqlite');
+const { RECENT_ITEMS_SQL } = require('../services/catalogueService');
 const auth = require('../auth');
 
 router.use(auth.requireAuth);
@@ -558,20 +559,7 @@ router.get('/recent', limitRecentContent, async (req, res) => {
             max: 100
         });
         const db = getDb();
-        const recentItems = db.prepare(`
-            SELECT * FROM playlist_items p
-            WHERE p.type = ? 
-              AND p.is_hidden = 0
-              AND NOT EXISTS (
-                  SELECT 1 FROM categories c 
-                  WHERE c.source_id = p.source_id 
-                    AND c.category_id = p.category_id 
-                    AND c.type = p.type 
-                    AND c.is_hidden = 1
-              )
-            ORDER BY p.added_at DESC
-            LIMIT ?
-        `).all(type, boundedLimit);
+        const recentItems = db.prepare(RECENT_ITEMS_SQL).all(type, boundedLimit);
 
         // Parse JSON data for each item
         const formatted = recentItems.map(item => ({

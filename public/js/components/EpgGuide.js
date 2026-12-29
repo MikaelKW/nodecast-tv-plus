@@ -282,11 +282,20 @@ class EpgGuide {
             throw new Error('Failed to load EPG data from any source');
         }
 
+        // Full schedules can include the same programme from both an Xtream
+        // guide and a separate XMLTV source. Keep distinct titles/time slots
+        // and leave the now-playing response path unchanged.
+        const seen = mode === 'full' && successful.length > 1 ? new Set() : null;
         return successful.reduce((merged, result) => {
             for (const channel of result.value.channels || []) {
                 merged.channels.push(channel);
             }
             for (const programme of result.value.programmes || []) {
+                if (seen) {
+                    const key = JSON.stringify([programme.channelId, programme.start, programme.stop, programme.title]);
+                    if (seen.has(key)) continue;
+                    seen.add(key);
+                }
                 merged.programmes.push(programme);
             }
             return merged;
