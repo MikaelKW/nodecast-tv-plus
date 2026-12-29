@@ -12,6 +12,7 @@ function harness() {
     const calls = { polls: 0, saves: [], renders: 0 };
     let nextTimer = 0;
     const context = vm.createContext({
+        URL,
         console: { log() {}, warn() {}, error() {} },
         setTimeout: callback => { timers.set(++nextTimer, callback); return nextTimer; },
         clearTimeout: id => timers.delete(id),
@@ -23,7 +24,7 @@ function harness() {
                 update: async value => calls.saves.push(value) } }
     });
     context.window = context;
-    for (const file of ['components/SourceManager.js', 'components/VideoPlayer.js', 'pages/Settings.js', 'app.js']) {
+    for (const file of ['htmlEscape.js', 'components/SourceManager.js', 'components/VideoPlayer.js', 'pages/Settings.js', 'app.js']) {
         vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/js', file), 'utf8'), context);
     }
     const makePlayer = (role, id) => Object.assign(vm.runInContext('Object.create(VideoPlayer.prototype)', context), {
@@ -84,6 +85,49 @@ test('Viewer volume and mute survive reload without global writes or cross-accou
     assert.equal(reloaded.settings.lastVolume, 34);
     assert.equal(storage.size, 2);
     assert.equal(calls.saves.length, 0);
+});
+
+test('Xtream source forms offer explicit HTTPS completion and never rewrite a complete URL', () => {
+    const { manager } = harness();
+    assert.match(manager.getSourceForm('xtream'), /id="source-add-https"/);
+    assert.doesNotMatch(manager.getSourceForm('m3u'), /source-add-https/);
+    assert.doesNotMatch(manager.getSourceForm('epg'), /source-add-https/);
+
+    const handlers = {};
+    let hidden = false;
+    let focused = false;
+    const input = {
+        value: '',
+        addEventListener: (event, callback) => { handlers[event] = callback; },
+        focus: () => { focused = true; }
+    };
+    const button = {
+        classList: { toggle: (_name, value) => { hidden = value; } },
+        addEventListener: (event, callback) => { handlers[event] = callback; }
+    };
+    manager.bindXtreamHttpsSuggestion({ querySelector: selector => selector === '#source-add-https' ? button : input });
+    assert.equal(hidden, true);
+
+    for (const value of ['https://example.test', 'HTTP://example.test:8080',
+        'https://example.test/playlist.m3u?value=ends/', 'example.test/path',
+        'example.test:99999', 'not a host']) {
+        input.value = value;
+        handlers.input();
+        assert.equal(hidden, true, value);
+        handlers.click();
+        assert.equal(input.value, value);
+    }
+
+    for (const value of ['example.test', 'example.test:8443', '[2001:db8::1]:8443']) {
+        input.value = value;
+        handlers.input();
+        assert.equal(hidden, false, value);
+        assert.equal(input.value, value, 'Typing must not rewrite the input');
+        handlers.click();
+        assert.equal(input.value, `https://${value}`);
+        assert.equal(hidden, true);
+        assert.equal(focused, true);
+    }
 });
 
 test('administrator saves and fallback remain intact, while disabled or invalid Viewer storage is ignored', async () => {

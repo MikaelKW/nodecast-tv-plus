@@ -446,6 +446,7 @@ class SourceManager {
         title.textContent = titles[type];
 
         body.innerHTML = this.getSourceForm(type);
+        this.bindXtreamHttpsSuggestion(body);
 
         footer.innerHTML = `
       <button class="btn btn-secondary" id="modal-cancel">Cancel</button>
@@ -477,6 +478,7 @@ class SourceManager {
 
             title.textContent = `Edit ${type.toUpperCase()} Source`;
             body.innerHTML = this.getSourceForm(type, source);
+            this.bindXtreamHttpsSuggestion(body);
 
             footer.innerHTML = `
         <button class="btn btn-secondary" id="modal-cancel">Cancel</button>
@@ -508,8 +510,11 @@ class SourceManager {
       <div class="form-group">
         <label for="source-url">${type === 'xtream' ? 'Server URL' : 'URL'}</label>
         <input type="text" id="source-url" class="form-input" 
-               placeholder="${type === 'xtream' ? 'http://server.com:port' : 'https://example.com/playlist.m3u'}" 
+               placeholder="${type === 'xtream' ? 'https://server.example:443' : 'https://example.com/playlist.m3u'}"
                value="${this.escapeHtml(source.url || '')}">
+        ${type === 'xtream' ? `
+          <button type="button" id="source-add-https" class="btn btn-secondary btn-sm hidden">Add https://</button>
+        ` : ''}
       </div>
     `;
 
@@ -554,6 +559,33 @@ class SourceManager {
         }
 
         return nameField + urlField + visibilityFields;
+    }
+
+    bindXtreamHttpsSuggestion(form) {
+        const button = form.querySelector('#source-add-https');
+        if (!button) return;
+        const input = form.querySelector('#source-url');
+        const suggestion = () => {
+            const address = input.value.trim();
+            // Only offer completion on a host, optionally with a port.
+            if (!/^(?:[a-z0-9.-]+|\[[a-f0-9:.]+\])(?::[0-9]+)?$/i.test(address)) return null;
+            const proposed = `https://${address}`;
+            try {
+                return new URL(proposed).hostname ? proposed : null;
+            } catch {
+                return null;
+            }
+        };
+        const update = () => button.classList.toggle('hidden', !suggestion());
+        input.addEventListener('input', update);
+        button.addEventListener('click', () => {
+            const proposed = suggestion();
+            if (!proposed) return;
+            input.value = proposed;
+            input.focus();
+            update();
+        });
+        update();
     }
 
     getSourceContentVisibility(type) {
