@@ -39,7 +39,8 @@ async function rockchipTests() {
 
     calls.length = 0;
     result = await detectRockchipMpp({
-        platform: 'linux', deviceExists: () => true, run: fakeRun({ encoders: encoderList, probeOk: false })
+        platform: 'linux', deviceExists: () => true, fileReadable: () => true,
+        run: fakeRun({ encoders: encoderList, probeOk: false })
     });
     assert.equal(result.available, false, 'A failing test encode must not report Rockchip MPP.');
     assert.equal(result.reason, 'Rockchip MPP test encode failed');
@@ -50,8 +51,20 @@ async function rockchipTests() {
     assert.equal(probeArgs[probeArgs.indexOf('-abort_on') + 1], 'empty_output',
         'The test encode fails when the encoder produces no output.');
 
+    // Containers hide the chip name, so a failure without it names the remedy.
+    const checked = [];
     result = await detectRockchipMpp({
-        platform: 'linux', deviceExists: () => true, run: fakeRun({ encoders: encoderList })
+        platform: 'linux', deviceExists: () => true,
+        fileReadable: candidate => { checked.push(candidate); return false; },
+        run: fakeRun({ encoders: encoderList, probeOk: false })
+    });
+    assert.equal(result.available, false);
+    assert.equal(result.reason, 'Rockchip chip name is not shared with the container');
+    assert.deepEqual(checked, ['/proc/device-tree/compatible', '/run/rockchip/compatible']);
+
+    result = await detectRockchipMpp({
+        platform: 'linux', deviceExists: () => true, fileReadable: () => false,
+        run: fakeRun({ encoders: encoderList })
     });
     assert.deepEqual(result, { available: true, device: '/dev/mpp_service', encoder: 'h264_rkmpp' });
 }

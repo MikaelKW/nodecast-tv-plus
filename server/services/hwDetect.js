@@ -235,6 +235,18 @@ async function detectAMF() {
 }
 
 const ROCKCHIP_MPP_DEVICE = '/dev/mpp_service';
+// Rockchip MPP reads the chip name from the first readable file. Containers
+// hide the first one, so the image also accepts a copy shared by the host.
+const ROCKCHIP_CHIP_NAME_FILES = ['/proc/device-tree/compatible', '/run/rockchip/compatible'];
+
+function isReadableFile(candidate) {
+    try {
+        fs.accessSync(candidate, fs.constants.R_OK);
+        return fs.statSync(candidate).isFile();
+    } catch {
+        return false;
+    }
+}
 
 function runFFmpeg(ffmpegPath, args, timeout) {
     // The image silences Rockchip MPP's own messages for ordinary media tool
@@ -260,6 +272,7 @@ async function detectRockchipMpp({
     platform = os.platform(),
     device = ROCKCHIP_MPP_DEVICE,
     deviceExists = candidate => fs.existsSync(candidate),
+    fileReadable = isReadableFile,
     run = runFFmpeg
 } = {}) {
     if (platform !== 'linux') {
@@ -288,6 +301,10 @@ async function detectRockchipMpp({
     if (!probe.ok) {
         const detail = probe.stderr.trim().split('\n').filter(Boolean).slice(-3).join(' | ') || 'no output';
         console.log(`[HwDetect] Rockchip MPP test encode failed: ${detail.slice(0, 500)}`);
+        if (!ROCKCHIP_CHIP_NAME_FILES.some(fileReadable)) {
+            console.log('[HwDetect] The container cannot read the Rockchip chip name. Add this read-only volume, as described under Hardware acceleration in the README: /sys/firmware/devicetree/base/compatible:/run/rockchip/compatible:ro');
+            return { available: false, device, reason: 'Rockchip chip name is not shared with the container' };
+        }
         return { available: false, device, reason: 'Rockchip MPP test encode failed' };
     }
 
