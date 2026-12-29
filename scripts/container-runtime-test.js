@@ -52,6 +52,8 @@ if (process.arch === 'arm64') {
     assert.equal(crypto.createHash('sha256').update(
         fs.readFileSync(`/usr/share/nodecast-runtime/sources/rockchip-mpp-${mppRevision}.tar.gz`)
     ).digest('hex'), mppDigest, 'Rockchip MPP corresponding source digest mismatch');
+    assert.ok(fs.existsSync('/usr/share/nodecast-runtime/sources/rockchip-mpp-soc-name.patch'), 'Rockchip MPP patch must accompany its source');
+    assert.ok(fs.readFileSync('/usr/local/bin/ffmpeg').includes('/run/rockchip/compatible'), 'Rockchip MPP must accept the shared chip name');
     assert.match(run('ffmpeg', ['-version']), /--enable-version3/, 'Rockchip MPP requires the GPLv3 build');
 }
 // The primary FFmpeg notice must name the licence of the build actually shipped.

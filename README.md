@@ -473,9 +473,13 @@ For Rockchip MPP on RK35xx boards (arm64 image only), the host must run a Rockch
       - /dev/mpp_service:/dev/mpp_service
       - /dev/dri:/dev/dri
       - /dev/dma_heap:/dev/dma_heap
+    volumes:
+      - /sys/firmware/devicetree/base/compatible:/run/rockchip/compatible:ro
 ```
 
-`privileged` is not required. Rockchip MPP is reported under **Settings > Transcoding** only after a short test encode succeeds, and it is used only when **Hardware Encoder** is set to **Rockchip MPP**. Video is decoded and scaled on the CPU and encoded to H.264 in hardware. Quality settings map to bitrates for the output resolution. Rockchip MPP's own messages appear in the log only for that test encode; set `mpp_syslog_perror=1` in the container environment to see them for every FFmpeg run.
+Add the `volumes` line to the existing `volumes` list. It shares one small read-only file that names the board's chip. Docker hides that information from containers, and Rockchip MPP cannot start without it. `privileged` is not required, and neither are options that turn off AppArmor or unmask system paths.
+
+Rockchip MPP is reported under **Settings > Transcoding** only after a short test encode succeeds, and it is used only when **Hardware Encoder** is set to **Rockchip MPP**. Video is decoded and scaled on the CPU and encoded to H.264 in hardware. Quality settings map to bitrates for the output resolution. Rockchip MPP's own messages appear in the log only for that test encode; set `mpp_syslog_perror=1` in the container environment to see them for every FFmpeg run.
 
 Recreate the container, then check **Settings > Transcoding** for detected hardware. Availability depends on the host, drivers, container runtime, and codecs involved.
 

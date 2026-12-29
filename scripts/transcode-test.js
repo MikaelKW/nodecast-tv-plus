@@ -435,6 +435,13 @@ async function main() {
     assert.equal(rkmppHigh[rkmppHigh.indexOf('-b:v') + 1], '8000k');
     assert.equal(rkmppHigh[rkmppHigh.indexOf('-vf') + 1], 'scale=-2:1080,format=nv12');
 
+    // An unknown source height is capped at the decoded height, as elsewhere.
+    const rkmppUnknown = new TranscodeSession('https://example.com/source', {
+        hwEncoder: 'rkmpp',
+        maxResolution: '1080p'
+    }).buildFFmpegArgs();
+    assert.equal(rkmppUnknown[rkmppUnknown.indexOf('-vf') + 1], 'scale=-2:min(ih\\,1080),format=nv12');
+
     // Force Video Transcode: Max Resolution is a cap, never a target, when
     // upscaling is off. A 1080p source with a 4K limit stays at 1080p.
     const forcedKnown = new TranscodeSession('https://example.com/source', {

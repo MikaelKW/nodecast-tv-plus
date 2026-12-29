@@ -38,6 +38,27 @@ if [ "${TARGETARCH:?}" = arm64 ]; then
     cp mpp-source.tar.gz "$record/sources/rockchip-mpp-$mpp_revision.tar.gz"
     mkdir mpp-source
     tar -xzf mpp-source.tar.gz -C mpp-source --strip-components=1
+    # MPP identifies the chip from /proc/device-tree/compatible, which container
+    # runtimes hide. Let it fall back to a read-only copy that the host shares,
+    # so the container keeps its default protections.
+    cat > "$record/sources/rockchip-mpp-soc-name.patch" <<'PATCH'
+--- a/osal/mpp_soc.c
++++ b/osal/mpp_soc.c
+@@ -1113,6 +1113,12 @@
+     char *ptr = NULL;
+     rk_s32 fd = open(path, O_RDONLY);
+
++    /* NodeCast TV Plus: containers hide /proc/device-tree. */
++    if (fd < 0) {
++        path = "/run/rockchip/compatible";
++        fd = open(path, O_RDONLY);
++    }
++
+     if (fd < 0) {
+         mpp_err("open %s error\n", path);
+     } else {
+PATCH
+    patch -d mpp-source -p1 --fuzz=0 < "$record/sources/rockchip-mpp-soc-name.patch"
     cmake -S mpp-source -B mpp-build -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_INSTALL_PREFIX="$mpp_root" -DBUILD_TEST=OFF
     cmake --build mpp-build -j "${BUILD_JOBS:-4}"
