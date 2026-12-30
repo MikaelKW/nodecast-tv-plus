@@ -283,6 +283,55 @@ class App {
         }
     }
 
+    renderAccountIdentity() {
+        const trigger = document.getElementById('account-menu-trigger');
+        const initial = document.getElementById('account-menu-initial');
+        if (!trigger || !initial) return;
+        const username = String(this.currentUser?.username || '').trim();
+        initial.textContent = Array.from(username)[0]?.toLocaleUpperCase() || '?';
+        trigger.title = username ? `Account: ${username}` : 'Account';
+        // Usernames are user-controlled, so they are only ever assigned as text.
+        const userLine = document.getElementById('account-menu-user');
+        const usernameLabel = document.getElementById('account-menu-username');
+        if (userLine && usernameLabel) {
+            usernameLabel.textContent = username;
+            usernameLabel.title = username;
+            userLine.hidden = !username;
+        }
+    }
+
+    /**
+     * Check the session again when the browser restores this page from its
+     * back/forward cache. The page, including any playback, is left alone
+     * while the same account is signed in; it is only reloaded when another
+     * account or role took over, and leaves for sign-in when the session ended.
+     */
+    async recheckRestoredSession() {
+        let session;
+        try {
+            const response = await fetch(NodeCastUrl.resolve('/api/auth/session'), { cache: 'no-store' });
+            // A server that is busy or restarting says nothing about the
+            // session; the next request that needs it will check again.
+            if (!response.ok) return;
+            session = await response.json();
+        } catch (err) {
+            console.warn('[App] Unable to recheck the restored session:', err.message);
+            return;
+        }
+
+        const user = session?.authenticated === true ? session.user : null;
+        if (!user) {
+            window.location.replace(NodeCastUrl.resolve('/login.html'));
+            return;
+        }
+        if (user.id !== this.currentUser?.id || user.role !== this.currentUser?.role) {
+            window.location.reload();
+            return;
+        }
+        this.currentUser = { ...this.currentUser, username: user.username };
+        this.renderAccountIdentity();
+    }
+
     setupAccountMenu() {
         const menu = document.getElementById('account-menu');
         const trigger = document.getElementById('account-menu-trigger');
@@ -292,9 +341,12 @@ class App {
         const logoutButton = document.getElementById('logout-btn');
         if (!menu || !trigger || !popover || !initial || !securityLink || !logoutButton) return;
 
-        const username = String(this.currentUser?.username || '').trim();
-        initial.textContent = Array.from(username)[0]?.toLocaleUpperCase() || '?';
-        trigger.title = username ? `Account: ${username}` : 'Account';
+        this.renderAccountIdentity();
+        // A page restored from the back/forward cache still shows the account
+        // it was left with, which may have signed out or changed since.
+        window.addEventListener('pageshow', event => {
+            if (event.persisted) this.recheckRestoredSession();
+        });
 
         const closeMenu = () => {
             popover.classList.add('hidden');
