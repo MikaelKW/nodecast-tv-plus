@@ -43,6 +43,8 @@ class AuthLogPanel {
         this.retentionDays = $('auth-log-retention-days');
         this.maxEntries = $('auth-log-max-entries');
         this.retentionStatus = $('auth-log-retention-status');
+        this.exportButton = $('auth-log-export');
+        this.exportStatus = $('auth-log-export-status');
 
         this.page = 1;
         this.pages = 1;
@@ -50,6 +52,13 @@ class AuthLogPanel {
         this.visible = false;
         this.generation = 0;
         this.retentionGeneration = 0;
+        this.exportGeneration = 0;
+        // Filters of the list that actually loaded. The export uses these, so
+        // it never downloads a selection that was not shown on screen.
+        this.loadedFilters = null;
+        this.loading = false;
+        this.exporting = false;
+        this.updateExportButton();
 
         this.form?.addEventListener('submit', event => {
             event.preventDefault();
@@ -62,6 +71,7 @@ class AuthLogPanel {
             this.load();
         });
         $('auth-log-refresh')?.addEventListener('click', () => this.load());
+        this.exportButton?.addEventListener('click', () => this.exportEntries());
         this.prevButton?.addEventListener('click', () => this.goTo(this.page - 1));
         this.nextButton?.addEventListener('click', () => this.goTo(this.page + 1));
         this.retentionForm?.addEventListener('submit', event => {
@@ -90,6 +100,19 @@ class AuthLogPanel {
         this.visible = false;
         this.generation += 1;
         this.retentionGeneration += 1;
+        this.exportGeneration += 1;
+        this.loading = false;
+        this.exporting = false;
+        this.updateExportButton();
+    }
+
+    /**
+     * Export is available only once a list has loaded, and not while a newer
+     * list is loading, after a failed load, or while an export is running.
+     */
+    updateExportButton() {
+        if (!this.exportButton) return;
+        this.exportButton.disabled = !this.visible || this.loading || this.exporting || !this.loadedFilters;
     }
 
     goTo(page) {
@@ -128,12 +151,23 @@ class AuthLogPanel {
         if (!this.visible) return;
         const generation = ++this.generation;
         this.setStatus('Loading sign-in activity…');
+        const filters = this.filters();
+        this.loading = true;
+        this.updateExportButton();
         try {
-            const result = await this.api.authLog.list(this.filters());
+            const result = await this.api.authLog.list(filters);
+            // An older request that finishes late must not replace the
+            // filters of a newer one.
             if (!this.visible || generation !== this.generation) return;
+            this.loadedFilters = filters;
+            this.loading = false;
+            this.updateExportButton();
             this.render(result);
         } catch (error) {
             if (!this.visible || generation !== this.generation) return;
+            this.loadedFilters = null;
+            this.loading = false;
+            this.updateExportButton();
             this.rows?.replaceChildren();
             this.setStatus(`The sign-in log could not be loaded: ${error.message}`);
             this.updatePagination({ total: 0, page: 1, pages: 1, pageSize: this.pageSize });
@@ -338,6 +372,60 @@ class AuthLogPanel {
         add('Flow ID', entry.flowId, { hint: 'Shared by the steps of one two-factor sign-in' });
         add('User agent', entry.userAgent, { wide: true });
         return list;
+    }
+
+    /** Filters of the list on screen, without paging, for the export. */
+    exportFilters() {
+        if (!this.loadedFilters) return null;
+        const { page, pageSize, ...filters } = this.loadedFilters;
+        return filters;
+    }
+
+    static exportFileName(exportedAt) {
+        const time = new Date(exportedAt);
+        const stamp = Number.isFinite(time.getTime())
+            ? time.toISOString().replace(/\.\d+Z$/, 'Z').replace(/:/g, '-')
+            : 'export';
+        return `nodecast-sign-in-activity-${stamp}.json`;
+    }
+
+    async exportEntries() {
+        const filters = this.exportFilters();
+        if (!this.visible || this.loading || this.exporting || !filters) return;
+        const generation = ++this.exportGeneration;
+        this.exporting = true;
+        this.updateExportButton();
+        if (this.exportStatus) this.exportStatus.textContent = 'Preparing export…';
+        try {
+            const { text } = await this.api.authLog.export(filters) || {};
+            if (!this.visible || generation !== this.exportGeneration) return;
+            let result = null;
+            try { result = JSON.parse(text); } catch {}
+            if (!result || !Array.isArray(result.entries)) throw new Error('Unexpected export format');
+            // Save the server's text as received rather than re-serializing it.
+            const blobUrl = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+            const link = document.createElement('a');
+            link.href = blobUrl;
+            link.download = AuthLogPanel.exportFileName(result.exportedAt);
+            document.body.append(link);
+            link.click();
+            link.remove();
+            setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+            const count = result.entries.length;
+            if (this.exportStatus) {
+                this.exportStatus.textContent = result.truncated
+                    ? `Exported the newest ${count.toLocaleString()} of ${Number(result.total).toLocaleString()} matching entries. Narrow the date range to export older entries.`
+                    : `Exported ${count.toLocaleString()} ${count === 1 ? 'entry' : 'entries'}.`;
+            }
+        } catch (error) {
+            if (!this.visible || generation !== this.exportGeneration) return;
+            if (this.exportStatus) this.exportStatus.textContent = `The export failed: ${error.message}`;
+        } finally {
+            if (this.visible && generation === this.exportGeneration) {
+                this.exporting = false;
+                this.updateExportButton();
+            }
+        }
     }
 
     async loadRetention() {
